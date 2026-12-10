@@ -344,11 +344,15 @@ rollback, and vice versa.
 
 ---
 
+## `OutOfSync` is never normal
+
+Until 2026-12-10 the db StatefulSet always showed `OutOfSync` but `Healthy`,
+and this runbook said to ignore it. Argo CD's comparison is fixed (server-side
+diff, in arch-infra `bootstrap/argocd`), so every app should show `Synced`. If
+one stays `OutOfSync` for more than a few minutes, look into it.
+
 ## Things that are normal and not worth chasing
 
-- **`OutOfSync` but `Healthy` on the db StatefulSet.** All three sibling apps
-  show it. The drift is `volumeClaimTemplates` plus ServerSideApply defaults,
-  and sync still reports "Succeeded". Chasing it wastes an afternoon.
 - **Plain HTTP everywhere.** X4, accepted under AR.2. There is no `tls:`
   block and no cert-manager. The consequence that matters: the agent's device
   credential travels in clear on the LAN, which is why credential *scope* is

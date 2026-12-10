@@ -68,10 +68,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: {{ .Values.db.persistence.mountPath }}
-  # ⚠️ Expect `OutOfSync but Healthy` on this StatefulSet for ever, and do
-  # not chase it. All three sibling apps show the same drift —
-  # `volumeClaimTemplates` plus ServerSideApply defaults — and sync still
-  # reports "Succeeded". Chasing it wastes an afternoon.
+  # Kubernetes fills in `apiVersion` and `kind` here. Until 2026-12-10 Argo CD
+  # counted that as drift and showed this StatefulSet OutOfSync for good. Argo
+  # CD now uses server-side diff (arch-infra, bootstrap/argocd), so an
+  # OutOfSync that stays is real: look into it.
   volumeClaimTemplates:
     - metadata:
         name: data

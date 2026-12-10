@@ -1,6 +1,6 @@
 ---
 name: arch-cluster-access
-description: How to reach the k3s cluster and Argo CD from the Mac — SSH user, .arch.internal DNS, kubeconfig setup, and the OutOfSync StatefulSet red herring.
+description: How to reach the k3s cluster and Argo CD from the Mac — SSH user, .arch.internal DNS, kubeconfig setup, and what OutOfSync means.
 metadata:
   type: reference
 ---
@@ -53,12 +53,13 @@ chmod 600 ~/.kube/config
 ⚠️ That is a **cluster-admin credential on a portable laptop**. Use it read-mostly — deployment
 happens by committing, never by `kubectl apply`.
 
-## ⚠️ `OutOfSync but Healthy` is expected — do not chase it
+## `OutOfSync` is real — look into it
 
-`homecal`, `homenews` and `homework` all report it. The drift is **`StatefulSet/<app>-db` only**,
-and the sync operation itself reports *"Succeeded (all tasks run)"*. It is benign Argo behaviour on
-StatefulSets — immutable `volumeClaimTemplates` plus ServerSideApply defaults the server adds back.
-All three apps' Deployments are `1/1` and their pinned image tags match their repo HEADs.
+Every app should show `Synced`. Until 2026-12-10 the db StatefulSets always showed `OutOfSync but
+Healthy`: Kubernetes fills in `apiVersion` and `kind` on `volumeClaimTemplates`, and Argo CD's old
+comparison counted that as drift. Argo CD now uses server-side diff (`controller.diff.server.side` in
+arch-infra, `bootstrap/argocd`), so an `OutOfSync` that stays for more than a few minutes is a real
+difference.
 
 **The GitOps chain works.** `homework`'s `api.image.tag` was `137b16b93c4c…`, exactly its repo HEAD.
 
