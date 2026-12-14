@@ -152,15 +152,15 @@ export const householdMembers = pgTable(
     householdId: uuid()
       .notNull()
       .references(() => households.id, { onDelete: "cascade" }),
-    userId: uuid()
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    // The parent's ID in homeportal (ADR 0016). No foreign key: people live in the portal. The
+    // column keeps its old name, `user_id`, so moving to the portal didn't rewrite the table.
+    personId: uuid("user_id").notNull(),
     role: text().notNull().default("parent"), // owner | parent — Zod-enforced
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("household_members_household_id_idx").on(t.householdId),
-    unique("household_members_household_user_unique").on(t.householdId, t.userId),
+    unique("household_members_household_user_unique").on(t.householdId, t.personId),
   ],
 );
 
@@ -462,7 +462,7 @@ export const calendarExceptions = pgTable(
     extendMinutes: integer(),
     windowId: uuid().references(() => scheduleWindows.id, { onDelete: "cascade" }),
     note: text(),
-    createdBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    createdBy: uuid(), // a parent's portal ID (ADR 0016)
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
@@ -506,12 +506,12 @@ export const overrides = pgTable(
     // exist. If they are ever revived, redemptions get their OWN table and are NEVER compiled
     // back into policy.overrides[] (a spent grant that re-arms itself is maddening to reproduce).
     grantedVia: text().notNull().default("ui"),
-    grantedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    grantedBy: uuid(), // a parent's portal ID (ADR 0016)
     sourceExceptionId: uuid().references(() => calendarExceptions.id, { onDelete: "cascade" }),
     reason: text(),
 
     revokedAt: timestamp({ withTimezone: true }),
-    revokedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    revokedBy: uuid(), // a parent's portal ID (ADR 0016)
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -549,7 +549,7 @@ export const policyVersions = pgTable(
     notBefore: timestamp({ withTimezone: true }).notNull().defaultNow(),
     // A.20 / C3 — set TRUE only for a TIGHTENING that bites within 15 min. Relaxations exempt.
     confirmImmediateEffect: boolean().notNull().default(false),
-    publishedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    publishedBy: uuid(), // a parent's portal ID (ADR 0016)
     publishReason: text(), // schedule_edit | override | calendar | restore
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
@@ -608,7 +608,7 @@ export const enrollments = pgTable(
     consumedHardwareUuid: text(),
     reissueCount: smallint().notNull().default(0),
     attempts: smallint().notNull().default(0),
-    createdBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    createdBy: uuid(), // a parent's portal ID (ADR 0016)
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -831,7 +831,7 @@ export const tripwires = pgTable(
     occurrences: integer().notNull().default(1),
     detail: jsonb(),
     acknowledgedAt: timestamp({ withTimezone: true }),
-    acknowledgedBy: uuid().references(() => users.id, { onDelete: "set null" }),
+    acknowledgedBy: uuid(), // a parent's portal ID (ADR 0016)
   },
   (t) => [
     unique("tripwires_device_kind_unique").on(t.deviceId, t.kind),
@@ -899,28 +899,17 @@ export const digests = pgTable(
 // never writes one. Derived here from the actual foreign-key graph (§5.1's identity chain)
 // so the two cannot drift.
 //
-// Two naming rules:
-//   1. The six audit-author edges (createdBy / grantedBy / revokedBy / publishedBy /
-//      acknowledgedBy — all ON DELETE SET NULL) get a `…ByUser` relation name, because a
-//      relation sharing a name with a column of the same table collides in the relational
-//      query builder's result shape.
-//   2. `overrides` points at `users` twice, so both of those edges carry an explicit
-//      `relationName`; drizzle cannot pair them otherwise.
+// The audit-author columns (createdBy / grantedBy / revokedBy / publishedBy / acknowledgedBy)
+// and `household_members.user_id` hold a parent's portal ID since ADR 0016, so they have no
+// relation here: people live in homeportal, not in this database.
 // ═══════════════════════════════════════════════════════════════════════════════════════
 
 export const usersRelations = relations(users, ({ many }) => ({
   sessions: many(sessions),
   accounts: many(accounts),
   apikeys: many(apikeys),
-  householdMembers: many(householdMembers),
   // A.21 — the isService user every device api key in a household hangs off.
   serviceForHouseholds: many(households),
-  calendarExceptions: many(calendarExceptions),
-  overridesGranted: many(overrides, { relationName: "overrides_grantedBy" }),
-  overridesRevoked: many(overrides, { relationName: "overrides_revokedBy" }),
-  policyVersions: many(policyVersions),
-  enrollments: many(enrollments),
-  tripwires: many(tripwires),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({
@@ -967,7 +956,6 @@ export const householdMembersRelations = relations(householdMembers, ({ one }) =
     fields: [householdMembers.householdId],
     references: [households.id],
   }),
-  user: one(users, { fields: [householdMembers.userId], references: [users.id] }),
 }));
 
 export const childrenRelations = relations(children, ({ one, many }) => ({
@@ -1070,7 +1058,6 @@ export const calendarExceptionsRelations = relations(calendarExceptions, ({ one,
     fields: [calendarExceptions.windowId],
     references: [scheduleWindows.id],
   }),
-  createdByUser: one(users, { fields: [calendarExceptions.createdBy], references: [users.id] }),
   overrides: many(overrides),
 }));
 
@@ -1086,16 +1073,6 @@ export const overridesRelations = relations(overrides, ({ one }) => ({
     fields: [overrides.sourceExceptionId],
     references: [calendarExceptions.id],
   }),
-  grantedByUser: one(users, {
-    fields: [overrides.grantedBy],
-    references: [users.id],
-    relationName: "overrides_grantedBy",
-  }),
-  revokedByUser: one(users, {
-    fields: [overrides.revokedBy],
-    references: [users.id],
-    relationName: "overrides_revokedBy",
-  }),
 }));
 
 export const policyVersionsRelations = relations(policyVersions, ({ one }) => ({
@@ -1105,7 +1082,6 @@ export const policyVersionsRelations = relations(policyVersions, ({ one }) => ({
     fields: [policyVersions.policySetId],
     references: [policySets.id],
   }),
-  publishedByUser: one(users, { fields: [policyVersions.publishedBy], references: [users.id] }),
 }));
 
 export const desiredItemsRelations = relations(desiredItems, ({ one }) => ({
@@ -1116,7 +1092,6 @@ export const desiredItemsRelations = relations(desiredItems, ({ one }) => ({
 export const enrollmentsRelations = relations(enrollments, ({ one }) => ({
   household: one(households, { fields: [enrollments.householdId], references: [households.id] }),
   device: one(devices, { fields: [enrollments.deviceId], references: [devices.id] }),
-  createdByUser: one(users, { fields: [enrollments.createdBy], references: [users.id] }),
 }));
 
 export const eventsRelations = relations(events, ({ one }) => ({
@@ -1163,10 +1138,6 @@ export const agentStatusIntervalsRelations = relations(agentStatusIntervals, ({ 
 export const tripwiresRelations = relations(tripwires, ({ one }) => ({
   household: one(households, { fields: [tripwires.householdId], references: [households.id] }),
   device: one(devices, { fields: [tripwires.deviceId], references: [devices.id] }),
-  acknowledgedByUser: one(users, {
-    fields: [tripwires.acknowledgedBy],
-    references: [users.id],
-  }),
 }));
 
 export const notificationsRelations = relations(notifications, ({ one }) => ({

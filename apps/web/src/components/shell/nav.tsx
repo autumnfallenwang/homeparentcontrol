@@ -5,17 +5,19 @@ import {
   BarChart3,
   CircleAlert,
   Database,
+  ExternalLink,
   Home,
-  LogOut,
+  Lock,
   MoonStar,
   Palette,
   Settings,
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { type ComponentType, useState } from "react";
-import { signOut } from "../../lib/auth-client.js";
+import { lock } from "../../lib/parent-api.js";
+import { useMe } from "../auth/session-gate.js";
 import { useViewing } from "./viewing.js";
 
 /**
@@ -100,35 +102,50 @@ function Brand() {
 }
 
 /**
- * ⚠️ Leaves the page only once the server has ended the session. Going to
- * /sign-in regardless looked like it worked, then bounced straight back to
- * Today with the parent still signed in.
+ * Lock (ADR 0016): the portal asks for the password before this app opens
+ * again, so a parent can hand the tablet back without leaving it open for 15
+ * minutes. Reloading then goes to the portal's password page.
+ *
+ * ⚠️ Leaves the page only once the portal has locked it. Reloading regardless
+ * would look like it worked and leave the app open.
  */
-function useSignOut() {
-  const router = useRouter();
+function LockButton({ compact = false }: { compact?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const onSignOut = async () => {
+  const onLock = async () => {
     try {
-      await signOut();
-      router.push("/sign-in");
+      await lock();
+      window.location.reload();
     } catch {
       setFailed(true);
     }
   };
-  return { onSignOut, label: failed ? "Sign-out failed — retry" : "Sign out" };
-}
-
-function SignOutButton() {
-  const { onSignOut, label } = useSignOut();
   return (
     <button
       type="button"
-      onClick={onSignOut}
+      onClick={onLock}
+      title="Ask for the password before this opens again"
       className="flex min-h-11 items-center gap-2.5 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
     >
-      <LogOut className="h-4 w-4 shrink-0" />
-      <span>{label}</span>
+      <Lock className="h-4 w-4 shrink-0" />
+      <span className={compact && !failed ? "sr-only" : undefined}>
+        {failed ? "Lock failed — retry" : "Lock"}
+      </span>
     </button>
+  );
+}
+
+/** Who is signed in, and the way back to the portal, where sign-out and passwords are. */
+function PortalLink() {
+  const me = useMe();
+  return (
+    <a
+      href={me.portalUrl}
+      title={`Signed in as ${me.user.name}. Sign out and change your password in the portal.`}
+      className="flex min-h-11 items-center gap-2.5 rounded-md px-3 text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+    >
+      <ExternalLink className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 truncate">Portal · {me.user.name}</span>
+    </a>
   );
 }
 
@@ -194,7 +211,8 @@ export function Sidebar() {
       <ViewingList />
       <nav aria-label="Account" className="mt-auto flex flex-col gap-0.5 px-2 pb-3">
         <NavLink item={SETTINGS_ITEM} active={isActive(pathname, SETTINGS_ITEM)} />
-        <SignOutButton />
+        <LockButton />
+        <PortalLink />
       </nav>
     </aside>
   );
@@ -227,7 +245,8 @@ export function SettingsSidebar() {
         ))}
       </nav>
       <nav aria-label="Account" className="mt-auto flex flex-col gap-0.5 px-2 pb-3">
-        <SignOutButton />
+        <LockButton />
+        <PortalLink />
       </nav>
     </aside>
   );
@@ -241,7 +260,7 @@ export function MobileNav() {
     <div className="border-b border-border bg-sidebar md:hidden">
       <div className="flex items-center justify-between gap-2 px-4 pt-2">
         <Brand />
-        <SignOutButton />
+        <LockButton compact />
       </div>
       {children && children.length > 1 ? (
         <div className="px-4 pt-1">

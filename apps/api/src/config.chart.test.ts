@@ -16,6 +16,9 @@ import { describe, expect, it } from "vitest";
  *
  * `auth.ts` had a comment predicting that exact symptom. The code knew; the
  * chart did not; and no test connected them. This is that connection.
+ *
+ * (Since ADR 0016 the session cookie is the portal's, and the API no longer
+ * reads COOKIE_DOMAIN. The rule below is what stays.)
  */
 const here = dirname(fileURLToPath(import.meta.url));
 const chart = readFileSync(join(here, "../../../deploy/chart/values.yaml"), "utf8");
@@ -59,6 +62,8 @@ const EXEMPT: Record<string, string> = {
   ALLOW_UNSIGNED_POLICY: "must never be set in the chart",
   // Has a safe default and no reason to differ per environment.
   RATE_LIMIT_PER_MIN: "defaulted",
+  // ADR 0016 — 15 minutes, shortened only for a local test. Never in the chart.
+  CONFIRM_AFTER_IDLE_MINUTES: "defaulted",
 };
 
 describe("the chart supplies what the code reads", () => {
@@ -76,13 +81,6 @@ describe("the chart supplies what the code reads", () => {
       missing,
       `not supplied by deploy/chart/values.yaml and not exempted — see EXEMPT above`,
     ).toEqual([]);
-  });
-
-  // ★ The one that actually failed. Named explicitly, because the general
-  // rule above could be satisfied by adding it to EXEMPT.
-  it("★ COOKIE_DOMAIN is set — the UI and API are two hosts", () => {
-    expect(chart).toMatch(/COOKIE_DOMAIN:\s*\.arch\.internal/);
-    expect(EXEMPT.COOKIE_DOMAIN).toBeUndefined();
   });
 
   it("★ the secrets really are wired by secretKeyRef, not left out", () => {

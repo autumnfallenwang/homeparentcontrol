@@ -19,6 +19,7 @@ import {
 } from "../db/schema.js";
 import { mintDeviceKey } from "../lib/device-keys.js";
 import { publishPolicy } from "../policy/publish.js";
+import { signedIn, testPortal } from "../test/portal.js";
 
 /**
  * The parent API. Every test here is a trap from §5.8 or §5.5, not a happy
@@ -27,7 +28,7 @@ import { publishPolicy } from "../policy/publish.js";
 const hasDb = Boolean(process.env.DATABASE_URL);
 const d = hasDb ? describe : describe.skip;
 
-const app = createApp();
+const app = createApp({ portal: testPortal() });
 
 interface Fixture {
   householdId: string;
@@ -45,33 +46,26 @@ async function wipe(): Promise<void> {
 }
 
 /**
- * ⚠️ Signs in through better-auth rather than forging a session row — the
- * whole point of these tests is the authenticated path, and a hand-written
- * session would skip exactly the middleware under test.
+ * Signs in through the stand-in portal (ADR 0016), then opens the parent API
+ * once: that is what admits a parent, and the first parent creates the
+ * household. Going through the route, not a hand-written membership row, is
+ * the point.
  */
 async function signIn(email: string): Promise<{ userId: string; cookie: string }> {
-  const password = "correct-horse-battery-staple";
-  const signUp = await app.request("/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password, name: "A Parent" }),
-  });
-  const cookie = signUp.headers.get("set-cookie") ?? "";
-  const body = (await signUp.json()) as { user?: { id: string } };
-  const userId = body.user?.id;
-  if (!userId) throw new Error(`sign-up failed: ${JSON.stringify(body)}`);
-  return { userId, cookie: cookie.split(";")[0] ?? "" };
+  const parent = signedIn({ email });
+  const res = await app.request("/api/parent/v1/me", { headers: { cookie: parent.cookie } });
+  if (res.status !== 200) throw new Error(`first visit failed: ${res.status}`);
+  return { userId: parent.id, cookie: parent.cookie };
 }
 
 async function seed(): Promise<Fixture> {
   const { userId, cookie } = await signIn(`parent+${randomUUID()}@hpc.local`);
 
-  // `bootstrap.ts` claims the first household for the first user, so one
-  // already exists by the time sign-up returns.
+  // The first parent's first visit created the household.
   const [membership] = await db
     .select({ householdId: householdMembers.householdId })
     .from(householdMembers)
-    .where(eq(householdMembers.userId, userId))
+    .where(eq(householdMembers.personId, userId))
     .limit(1);
   const householdId = membership?.householdId;
   if (!householdId) throw new Error("bootstrap did not create a household");

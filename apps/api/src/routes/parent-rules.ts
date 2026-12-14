@@ -396,7 +396,7 @@ const publishBody = z.object({
 /** `POST /api/parent/v1/rules/publish` */
 export async function handlePublishRules(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const parsed = publishBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return fail(c, 400, "malformed publish request");
 
@@ -435,7 +435,7 @@ export async function handlePublishRules(c: Context<{ Variables: ParentVariables
   const result = await publishPolicy({
     deviceId: device.id,
     reason: "schedule_edit",
-    publishedBy: user.id,
+    publishedBy: person.id,
   });
 
   log.info(
@@ -498,7 +498,7 @@ export async function handleRulesHistory(c: Context<{ Variables: ParentVariables
  */
 export async function handleRestoreVersion(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const deviceId = c.req.query("device_id");
   const versionText = c.req.param("version");
   if (!deviceId || !versionText) return fail(c, 400, "device_id and version are required");
@@ -571,7 +571,7 @@ export async function handleRestoreVersion(c: Context<{ Variables: ParentVariabl
   const result = await publishPolicy({
     deviceId,
     reason: "restore",
-    publishedBy: user.id,
+    publishedBy: person.id,
   });
 
   log.info(
@@ -623,7 +623,7 @@ export async function handleGetCalendar(c: Context<{ Variables: ParentVariables 
 /** `POST /api/parent/v1/rules/calendar` */
 export async function handleUpsertException(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const parsed = exceptionBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return fail(c, 400, "malformed exception");
   const body = parsed.data;
@@ -650,7 +650,7 @@ export async function handleUpsertException(c: Context<{ Variables: ParentVariab
       effect: body.effect,
       extendMinutes: body.effect === "custom" ? (body.extend_minutes ?? null) : null,
       note: body.note ?? null,
-      createdBy: user.id,
+      createdBy: person.id,
     })
     // ⚠️ The unique key includes `window_id`, which is NULL here — a
     // child-wide exception. Postgres treats NULLs as distinct in a unique
@@ -674,7 +674,7 @@ export async function handleUpsertException(c: Context<{ Variables: ParentVariab
     .from(devices)
     .where(and(eq(devices.householdId, householdId), eq(devices.childId, body.child_id)));
   for (const device of affected) {
-    await publishPolicy({ deviceId: device.id, reason: "calendar", publishedBy: user.id });
+    await publishPolicy({ deviceId: device.id, reason: "calendar", publishedBy: person.id });
   }
 
   return c.json({ saved: true, recompiled: affected.length });

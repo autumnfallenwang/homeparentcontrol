@@ -41,7 +41,7 @@ const grantBody = z.object({
  */
 export async function handleGrantOverride(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
 
   const parsed = grantBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return fail(c, 400, "malformed grant");
@@ -109,7 +109,7 @@ export async function handleGrantOverride(c: Context<{ Variables: ParentVariable
       effectiveDate,
       expiresAt,
       grantedVia: "ui",
-      grantedBy: user.id,
+      grantedBy: person.id,
       reason: body.reason ?? null,
     })
     .returning({ id: overrides.id });
@@ -121,7 +121,7 @@ export async function handleGrantOverride(c: Context<{ Variables: ParentVariable
   const published = await publishPolicy({
     deviceId: device.id,
     reason: "override",
-    publishedBy: user.id,
+    publishedBy: person.id,
   });
 
   log.info(
@@ -152,7 +152,7 @@ export async function handleGrantOverride(c: Context<{ Variables: ParentVariable
 /** `DELETE /api/parent/v1/overrides/:id` — take it back. */
 export async function handleRevokeOverride(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const overrideId = c.req.param("id");
   if (!overrideId) return fail(c, 400, "missing override id");
 
@@ -167,11 +167,11 @@ export async function handleRevokeOverride(c: Context<{ Variables: ParentVariabl
   // extra 30 minutes on Tuesday and I took it back" is a fact worth keeping.
   await db
     .update(overrides)
-    .set({ revokedAt: new Date(), revokedBy: user.id })
+    .set({ revokedAt: new Date(), revokedBy: person.id })
     .where(eq(overrides.id, overrideId));
 
   if (row.deviceId) {
-    await publishPolicy({ deviceId: row.deviceId, reason: "override", publishedBy: user.id });
+    await publishPolicy({ deviceId: row.deviceId, reason: "override", publishedBy: person.id });
   }
   return c.json({ override_id: overrideId, revoked: true });
 }

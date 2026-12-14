@@ -28,10 +28,15 @@ there, which is why it can be golden-file tested without a daemon, a clock or a 
 and itself network-free, because `HPCEnforcer` links it.
 
 The **control plane** is the fifth app in an established family (`homecal`, `homework`, `homenews`,
-`llm-gateway`) and follows that pattern exactly: Hono API, Next.js UI, Drizzle, Postgres, better-auth,
+`llm-gateway`) and follows that pattern exactly: Hono API, Next.js UI, Drizzle, Postgres,
 deployed to single-node k3s via Helm, with GitHub Actions building to GHCR and bumping the tag in the
 `arch-infra` GitOps repo for Argo CD. Its schema is `household → child → policy_set → device`; policy is
 authored **per child** and compiled **per device** into an immutable, content-addressed artefact.
+
+**Parents sign in through homeportal**, the family's one sign-in ([ADR 0016](./adr/0016-parents-sign-in-through-homeportal.md)):
+the API asks the portal on every parent request, needs its `parent` role, and has the portal ask for
+the password again after 15 minutes unused. The Macs never touch the portal: they hold device keys,
+which this app checks itself.
 
 The **contract** is agent-initiated only, over the home LAN, with no inbound port on the child's Mac.
 The server publishes desired state and the agent reconciles toward it — there is no RPC command channel
@@ -69,6 +74,7 @@ network.
   *instants* rather than wall-clock times, so the system timezone cannot move bedtime
   ([ADR 0009](./adr/0009-deadfall-schedules-instants.md)).
 - **`apps/api`** (Hono) — policy authoring and compilation, telemetry ingest, device enrolment, health.
+  Parent routes behind homeportal's check (`portal.ts`); agent routes behind device keys.
 - **`apps/web`** (Next.js) — the parent UI: rules, today's status, reports, one-click override grants.
 - **`deploy/chart`** (Helm) — what Argo CD reconciles, with the agent version pinned alongside.
 - **`agent/scripts/`** — the packaging (`build-pkg.sh`), the end-to-end runner (`e2e-local.sh`), the

@@ -1,6 +1,6 @@
 # The punch list
 
-Everything outstanding in the project, in one place, as of **2026-10-03**.
+Everything outstanding in the project, in one place, as of **2026-12-13**.
 
 ✅ **The cluster deploy is done.** `homeparentcontrol` is Healthy on k3s, both
 ingress hosts answer, and all nine end-to-end tests pass against it with
@@ -17,6 +17,10 @@ or a decision. That is why no milestone is `open` — see `CLAUDE.md`'s note on
 > 0010, milestone 06's progress notes). The twelfth is the first decision
 > below. ✅ **Deployed 2026-09-27** (`1e51b54`) once `ARCH_INFRA_TOKEN` was
 > set — the first fully green build on `main`.
+
+> 🔑 **2026-12-13 — parents sign in through homeportal (milestone 08, ADR 0016).** Deploy 1 is out;
+> **deploy 2 waits for a day of `device_key.tally` with both Macs agreeing** and no
+> `device_key.disagree`, then moves the key check into this app and removes Better Auth.
 
 Grouped by *what you need in your hand*, because that is how these actually
 get done — not by milestone.

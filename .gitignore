@@ -40,3 +40,6 @@ agent/.swiftpm/
 
 # Real cluster secrets — never committed. See deploy/cluster-secrets.env.example
 cluster-secrets.env
+
+# Backups and notes about the live system — never committed
+private/

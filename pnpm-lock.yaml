@@ -17,6 +17,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@homeportal/client':
+        specifier: https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz
+        version: https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz(hono@4.13.8)
       '@hono/node-server':
         specifier: ^1.19.9
         version: 1.19.17(hono@4.13.8)
@@ -667,6 +670,15 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@homeportal/client@https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz':
+    resolution: {integrity: sha512-c5CMnyWjJxz9ufnwMibMffQImZSvM739r9H4dhDHcAtJEUadmSqze4XZzc+pwAYW1AtGNxuH+6161M6hM4rtlw==, tarball: https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz}
+    version: 0.2.0
+    peerDependencies:
+      hono: ^4.0.0
+    peerDependenciesMeta:
+      hono:
+        optional: true
 
   '@hono/node-server@1.19.17':
     resolution: {integrity: sha512-dSneS5qhiauZWGDCeK4o695Xd9nUNjviSZCMQrj10eetr8Uln1ucn6bbphOM6UynAMMtNIzZNSpL9vnASJwrPQ==}
@@ -2287,6 +2299,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@homeportal/client@https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz(hono@4.13.8)':
+    optionalDependencies:
+      hono: 4.13.8
 
   '@hono/node-server@1.19.17(hono@4.13.8)':
     dependencies:

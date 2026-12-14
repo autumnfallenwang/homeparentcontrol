@@ -17,6 +17,7 @@
     "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
+    "@homeportal/client": "https://github.com/autumnfallenwang/homeportal/releases/download/client-v0.2.0/homeportal-client-0.2.0.tgz",
     "@hono/node-server": "^1.19.9",
     "@hpc/contract": "workspace:*",
     "better-auth": "1.4.19",

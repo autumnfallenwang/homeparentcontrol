@@ -15,6 +15,7 @@ import {
 } from "../db/schema.js";
 import { mintDeviceKey } from "../lib/device-keys.js";
 import { publishPolicy } from "../policy/publish.js";
+import { signedIn, testPortal } from "../test/portal.js";
 
 /**
  * ★ M4's first two exit criteria, end to end across both halves of the API:
@@ -31,7 +32,7 @@ import { publishPolicy } from "../policy/publish.js";
 const hasDb = Boolean(process.env.DATABASE_URL);
 const d = hasDb ? describe : describe.skip;
 
-const app = createApp();
+const app = createApp({ portal: testPortal() });
 const HARDWARE = "AABBCCDD-1122-3344-5566-778899AABBCC";
 
 interface Fixture {
@@ -48,23 +49,17 @@ async function wipe(): Promise<void> {
 }
 
 async function seed(): Promise<Fixture> {
-  const signUp = await app.request("/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      email: `parent+${randomUUID()}@hpc.local`,
-      password: "correct-horse-battery-staple",
-      name: "A Parent",
-    }),
-  });
-  const cookie = (signUp.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-  const userId = ((await signUp.json()) as { user?: { id: string } }).user?.id;
-  if (!userId) throw new Error("sign-up failed");
+  // ADR 0016 — through the stand-in portal; the first visit creates the household.
+  const parent = signedIn();
+  const first = await app.request("/api/parent/v1/me", { headers: { cookie: parent.cookie } });
+  if (first.status !== 200) throw new Error(`first visit failed: ${first.status}`);
+  const cookie = parent.cookie;
+  const userId = parent.id;
 
   const [membership] = await db
     .select({ householdId: householdMembers.householdId })
     .from(householdMembers)
-    .where(eq(householdMembers.userId, userId))
+    .where(eq(householdMembers.personId, userId))
     .limit(1);
   const householdId = membership?.householdId;
   if (!householdId) throw new Error("no household");

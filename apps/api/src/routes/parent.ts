@@ -1,5 +1,7 @@
-import { Hono } from "hono";
-import { requireAuth } from "../middleware/auth.js";
+import { type PortalEnv, requireRole } from "@homeportal/client";
+import { Hono, type MiddlewareHandler } from "hono";
+import { log } from "../lib/logger.js";
+import type { Portal } from "../portal.js";
 import { type ParentVariables, withHousehold } from "./parent-context.js";
 import {
   handleAttend,
@@ -55,53 +57,81 @@ import { handleToday } from "./parent-today.js";
  * The nearest legal action is `POST /overrides` with `type: "suspend"` —
  * *"No bedtime tonight"*, which still carries a mandatory expiry.
  */
-export const parentApp = new Hono<{ Variables: ParentVariables }>();
+/** The portal's middleware sets only `person`; the parent context adds the household after it. */
+const parentStep = (m: MiddlewareHandler<PortalEnv>) =>
+  m as unknown as MiddlewareHandler<{ Variables: ParentVariables }>;
 
-parentApp.use("*", requireAuth);
-parentApp.use("*", withHousehold);
+export function createParentApp(portal: Portal) {
+  const parentApp = new Hono<{ Variables: ParentVariables }>();
 
-// ── `/` — the page that carries the product.
-parentApp.get("/today", handleToday);
+  // ADR 0016 — the portal decides who is a parent, and asks for the password again after 15 minutes unused.
+  parentApp.use("*", parentStep(portal.check));
+  parentApp.use("*", parentStep(requireRole("parent")));
 
-// ── `/devices/[id]`
-parentApp.get("/devices", handleListDevices);
-parentApp.post("/devices", handleCreateDevice);
-parentApp.get("/devices/:id", handleDevice);
-// ⚠️ A POST, not a GET side effect — a prefetch must not put a device into
-// 5-second polling. See `handleAttend`.
-parentApp.post("/devices/:id/attend", handleAttend);
-parentApp.post("/devices/:id/away", handleAway);
-// §6.5's shadow-mode soak. Read-only — it cannot extend a soak.
-parentApp.get("/devices/:id/soak", handleSoak);
-parentApp.post("/devices/:id/enrolment-code", handleReissueCode);
-// ⚠️ These two look alike and behave oppositely (§5.5). Both require a typed
-// confirmation, checked on the SERVER.
-parentApp.post("/devices/:id/revoke", handleRevoke);
-parentApp.post("/devices/:id/decommission", handleDecommission);
+  // The Lock button. Before the household, because it needs none.
+  parentApp.post("/lock", async (c) => {
+    try {
+      await portal.lock(c.req.header("cookie"));
+    } catch (err) {
+      log.warn({ event: "portal.unavailable", err }, "the portal couldn't be asked to lock");
+      return c.json({ error: "portal_unavailable" }, 503);
+    }
+    return c.json({ ok: true });
+  });
 
-// ── `/override`
-parentApp.get("/overrides", handleListOverrides);
-parentApp.post("/overrides", handleGrantOverride);
-parentApp.delete("/overrides/:id", handleRevokeOverride);
+  parentApp.use("*", withHousehold);
 
-// ── `/rules`, `/rules/calendar`, `/rules/history`
-parentApp.get("/rules", handleGetRules);
-parentApp.put("/rules", handleSaveRules);
-parentApp.get("/rules/diff", handleRulesDiff);
-parentApp.post("/rules/publish", handlePublishRules);
-parentApp.get("/rules/calendar", handleGetCalendar);
-parentApp.post("/rules/calendar", handleUpsertException);
-parentApp.get("/rules/history", handleRulesHistory);
-// ⚠️ Restore publishes a NEW version with the old content. It never mutates
-// history — `git revert` applied to bedtime.
-parentApp.post("/rules/history/:version/restore", handleRestoreVersion);
+  // Who is signed in, and where the portal is. Name, email and password are changed there.
+  parentApp.get("/me", (c) => {
+    const { id, name, email } = c.get("person");
+    return c.json({ user: { id, name, email }, portalUrl: portal.webUrl });
+  });
 
-// ── `/reports` — D.2's on-demand sink, sharing one query service.
-parentApp.get("/reports", handleReports);
+  // ── `/` — the page that carries the product.
+  parentApp.get("/today", handleToday);
 
-// ── `/settings`, `/setup`
-parentApp.get("/settings", handleGetSettings);
-parentApp.patch("/settings", handlePatchSettings);
-parentApp.get("/setup", handleSetupState);
-parentApp.post("/children", handleCreateChild);
-parentApp.post("/children/:id/remove", handleRemoveChild);
+  // ── `/devices/[id]`
+  parentApp.get("/devices", handleListDevices);
+  parentApp.post("/devices", handleCreateDevice);
+  parentApp.get("/devices/:id", handleDevice);
+  // ⚠️ A POST, not a GET side effect — a prefetch must not put a device into
+  // 5-second polling. See `handleAttend`.
+  parentApp.post("/devices/:id/attend", handleAttend);
+  parentApp.post("/devices/:id/away", handleAway);
+  // §6.5's shadow-mode soak. Read-only — it cannot extend a soak.
+  parentApp.get("/devices/:id/soak", handleSoak);
+  parentApp.post("/devices/:id/enrolment-code", handleReissueCode);
+  // ⚠️ These two look alike and behave oppositely (§5.5). Both require a typed
+  // confirmation, checked on the SERVER.
+  parentApp.post("/devices/:id/revoke", handleRevoke);
+  parentApp.post("/devices/:id/decommission", handleDecommission);
+
+  // ── `/override`
+  parentApp.get("/overrides", handleListOverrides);
+  parentApp.post("/overrides", handleGrantOverride);
+  parentApp.delete("/overrides/:id", handleRevokeOverride);
+
+  // ── `/rules`, `/rules/calendar`, `/rules/history`
+  parentApp.get("/rules", handleGetRules);
+  parentApp.put("/rules", handleSaveRules);
+  parentApp.get("/rules/diff", handleRulesDiff);
+  parentApp.post("/rules/publish", handlePublishRules);
+  parentApp.get("/rules/calendar", handleGetCalendar);
+  parentApp.post("/rules/calendar", handleUpsertException);
+  parentApp.get("/rules/history", handleRulesHistory);
+  // ⚠️ Restore publishes a NEW version with the old content. It never mutates
+  // history — `git revert` applied to bedtime.
+  parentApp.post("/rules/history/:version/restore", handleRestoreVersion);
+
+  // ── `/reports` — D.2's on-demand sink, sharing one query service.
+  parentApp.get("/reports", handleReports);
+
+  // ── `/settings`, `/setup`
+  parentApp.get("/settings", handleGetSettings);
+  parentApp.patch("/settings", handlePatchSettings);
+  parentApp.get("/setup", handleSetupState);
+  parentApp.post("/children", handleCreateChild);
+  parentApp.post("/children/:id/remove", handleRemoveChild);
+
+  return parentApp;
+}

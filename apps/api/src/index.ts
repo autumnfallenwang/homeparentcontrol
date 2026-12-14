@@ -3,7 +3,8 @@ import { createApp } from "./app.js";
 import { assertRetentionInvariant, assertSigningConfigured, config } from "./config.js";
 import { startJobs } from "./jobs/index.js";
 import { assertNoRateLimitedDeviceKeys } from "./lib/assert-x2.js";
-import { claimFirstHouseholdAtBoot } from "./lib/bootstrap.js";
+import { checkHouseholdsAtBoot } from "./lib/bootstrap.js";
+import { takeTally } from "./lib/device-key-check.js";
 import { log } from "./lib/logger.js";
 import { drainScheduler } from "./lib/scheduler.js";
 
@@ -38,12 +39,14 @@ try {
   process.exit(1);
 }
 
-// §5.5 — repair path only. No-ops on a fresh database and once a household
-// exists; claims one if the create hook failed after the user row committed.
+// A.21 — a household with no service user would fail every enrolment. Logged, not fatal.
 try {
-  await claimFirstHouseholdAtBoot();
+  await checkHouseholdsAtBoot();
 } catch (err) {
-  log.error({ event: "household.claim_error", err: (err as Error).message }, "claim check failed");
+  log.error(
+    { event: "household.check_error", err: (err as Error).message },
+    "household check failed",
+  );
   process.exit(1);
 }
 
@@ -64,6 +67,17 @@ process.on("unhandledRejection", (reason) => {
 startJobs();
 
 const app = createApp();
+
+// ADR 0016, deploy 1: how often our own device-key check agreed with Better Auth's, once an hour. The second deploy
+// waits for a day of these with no disagreement from either Mac.
+const tallyTimer = setInterval(() => {
+  const { agree, disagree, byKey } = takeTally();
+  log.info(
+    { event: "device_key.tally", agree, disagree, by_key: byKey },
+    "device-key checks compared",
+  );
+}, 60 * 60_000);
+tallyTimer.unref();
 
 const server = serve({ fetch: app.fetch, port: config.apiPort }, (info) => {
   log.info({ event: "server.start", port: info.port }, "api server listening");

@@ -3,22 +3,28 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { closeDb, db } from "./db/index.js";
-import { apikeys, children, devices, householdMembers, households, users } from "./db/schema.js";
+import { apikeys, children, devices, households, users } from "./db/schema.js";
 import { assertNoRateLimitedDeviceKeys } from "./lib/assert-x2.js";
-import { claimFirstHousehold } from "./lib/bootstrap.js";
+import {
+  compareWithBetterAuth,
+  findDeviceKey,
+  hashDeviceKey,
+  takeTally,
+} from "./lib/device-key-check.js";
 import { mintDeviceKey } from "./lib/device-keys.js";
+import { signedIn, testPortal } from "./test/portal.js";
 
 /**
- * Auth, the first-run claim, and the X2 carve-out, against real Postgres.
+ * Device keys and the X2 carve-out, against real Postgres. Since ADR 0016 the
+ * Macs' keys are the only thing Better Auth still checks; parents sign in
+ * through homeportal (routes/portal.integration.test.ts).
  *
  * Self-skips without DATABASE_URL so `test:fast` and CI stay DB-free.
  */
 const hasDb = Boolean(process.env.DATABASE_URL);
 const d = hasDb ? describe : describe.skip;
 
-const app = createApp();
-
-const PASSWORD = "correct-horse-battery-staple";
+const app = createApp({ portal: testPortal() });
 
 /**
  * A device row for the key to hang off. `/whoami` resolves the caller through
@@ -33,8 +39,11 @@ async function deviceFor(householdId: string): Promise<string> {
   return deviceId;
 }
 
-/** The household the first sign-up claimed, with its service user resolved. */
+/** The household a first parent's first visit creates, with its service user resolved. */
 async function claimedHousehold(): Promise<{ id: string; serviceUserId: string }> {
+  const parent = signedIn({ name: "Parent" });
+  const res = await app.request("/api/parent/v1/me", { headers: { cookie: parent.cookie } });
+  if (res.status !== 200) throw new Error(`first visit failed: ${res.status}`);
   const [h] = await db
     .select({ id: households.id, serviceUserId: households.serviceUserId })
     .from(households);
@@ -42,22 +51,9 @@ async function claimedHousehold(): Promise<{ id: string; serviceUserId: string }
   return { id: h.id, serviceUserId: h.serviceUserId };
 }
 
-async function signUp(email: string, name: string): Promise<Response> {
-  return app.request("/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password: PASSWORD, name }),
-  });
-}
-
-/**
- * ⚠️ Wipes the database. TRUNCATE users CASCADE reaches every table, because
- * households -> children -> devices all hang off it. That is intended: the
- * first-run claim only fires at count(users) === 0, so without a clean slate
- * the first run of this suite would poison every later one. Dev DB only.
- */
+/** ⚠️ Wipes the database. Test DB only. */
 async function wipe(): Promise<void> {
-  await db.execute(sql`TRUNCATE TABLE users RESTART IDENTITY CASCADE`);
+  await db.execute(sql`TRUNCATE TABLE users, households RESTART IDENTITY CASCADE`);
 }
 
 beforeEach(async () => {
@@ -71,73 +67,8 @@ afterAll(async () => {
   }
 });
 
-d("first-run claim (§5.5)", () => {
-  it("claims a household, a service user and an owner membership on first sign-up", async () => {
-    const res = await signUp("parent@hpc.local", "Parent");
-    expect(res.status).toBe(200);
-
-    const rows = await db
-      .select({
-        householdName: households.name,
-        serviceUserId: households.serviceUserId,
-        isService: users.isService,
-        memberRole: householdMembers.role,
-      })
-      .from(households)
-      .innerJoin(users, eq(users.id, households.serviceUserId))
-      .innerJoin(householdMembers, eq(householdMembers.householdId, households.id));
-
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.householdName).toBe("Parent's household");
-    expect(rows[0]?.isService, "A.21 — keys must hang off a service user").toBe(true);
-    expect(rows[0]?.memberRole).toBe("owner");
-  });
-
-  it("makes the first human an admin and the service user an ordinary one", async () => {
-    await signUp("parent@hpc.local", "Parent");
-    const all = await db
-      .select({ email: users.email, role: users.role, isService: users.isService })
-      .from(users);
-
-    expect(all).toHaveLength(2); // the human + the service account
-    const human = all.find((u) => !u.isService);
-    const service = all.find((u) => u.isService);
-    expect(human?.role).toBe("admin");
-    expect(service?.role).toBe("user");
-  });
-
-  it("is idempotent — a second call creates nothing", async () => {
-    await signUp("parent@hpc.local", "Parent");
-    expect(await claimFirstHousehold()).toBeNull();
-    const rows = await db.select({ n: sql<number>`count(*)::int` }).from(households);
-    expect(rows[0]?.n).toBe(1);
-  });
-
-  it("no-ops when no human has signed up", async () => {
-    expect(await claimFirstHousehold()).toBeNull();
-  });
-});
-
-d("signup gate (§5.5 — 'after that, signup is closed')", () => {
-  it("allows the first sign-up and refuses the second", async () => {
-    expect((await signUp("first@hpc.local", "First")).status).toBe(200);
-
-    const second = await signUp("second@hpc.local", "Second");
-    expect(second.status).toBe(403);
-    expect(await second.json()).toMatchObject({ error: expect.stringContaining("closed") });
-
-    // and it really did not create the row
-    const rows = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(users)
-      .where(eq(users.isService, false));
-    expect(rows[0]?.n).toBe(1);
-  });
-});
-
 d("X2 — the carve-out", () => {
   async function enrolledKey(): Promise<{ token: string; keyId: string }> {
-    await signUp("parent@hpc.local", "Parent");
     const h = await claimedHousehold();
     const deviceId = await deviceFor(h.id);
     const key = await mintDeviceKey({
@@ -207,7 +138,7 @@ d("agent credential path", () => {
 
   it("rejects a bogus key with 401, not a 500", async () => {
     // better-auth throws APIError out of getSession for an unknown key;
-    // requireAuth has to catch it or Hono's default handler returns 500.
+    // requireAgentAuth has to catch it or Hono's default handler returns 500.
     const res = await app.request("/api/agent/v1/whoami", {
       headers: { "x-api-key": "hpc_dk_definitely-not-real" },
     });
@@ -215,7 +146,6 @@ d("agent credential path", () => {
   });
 
   it("resolves a real key to the service user", async () => {
-    await signUp("parent@hpc.local", "Parent");
     const h = await claimedHousehold();
     const deviceId = await deviceFor(h.id);
     const key = await mintDeviceKey({
@@ -234,8 +164,7 @@ d("agent credential path", () => {
 });
 
 d("A.21 — device keys survive deleting a parent", () => {
-  it("deleting the human owner does NOT cascade to the device key", async () => {
-    await signUp("parent@hpc.local", "Parent");
+  it("deleting every human user does NOT cascade to the device key", async () => {
     const h = await claimedHousehold();
     const { keyId } = await mintDeviceKey({
       serviceUserId: h.serviceUserId,
@@ -244,11 +173,79 @@ d("A.21 — device keys survive deleting a parent", () => {
       label: "Lucy's Mac mini",
     });
 
-    // apikeys.userId is NOT NULL ON DELETE CASCADE. If keys hung off the
+    // apikeys.userId is NOT NULL ON DELETE CASCADE. If keys hung off a
     // parent, removing a parent would silently revoke every Mac in the house.
+    // (Since ADR 0016 parents aren't users here at all; the old one is.)
+    await db.insert(users).values({ name: "Old parent", email: "old@hpc.local" });
     await db.delete(users).where(eq(users.isService, false));
 
     const [row] = await db.select({ id: apikeys.id }).from(apikeys).where(eq(apikeys.id, keyId));
     expect(row?.id, "the device key must outlive the parent").toBe(keyId);
+  });
+});
+
+d("ADR 0016 — our own device-key check reads Better Auth's keys", () => {
+  async function minted() {
+    const h = await claimedHousehold();
+    const deviceId = await deviceFor(h.id);
+    const key = await mintDeviceKey({
+      serviceUserId: h.serviceUserId,
+      deviceId,
+      householdId: h.id,
+      label: "Lucy's Mac mini",
+    });
+    await db.update(devices).set({ apiKeyId: key.keyId }).where(eq(devices.id, deviceId));
+    return { ...key, serviceUserId: h.serviceUserId };
+  }
+
+  it("★ a key Better Auth 1.4.19 made is found, by the hash Better Auth stored", async () => {
+    const { token, keyId, serviceUserId } = await minted();
+    expect(token).toMatch(/^hpc_dk_[A-Za-z]{64}$/);
+    const [row] = await db.select({ key: apikeys.key }).from(apikeys).where(eq(apikeys.id, keyId));
+    expect(row?.key).toBe(hashDeviceKey(token));
+    expect(row?.key).toHaveLength(43);
+    expect(await findDeviceKey(token)).toMatchObject({ id: keyId, userId: serviceUserId });
+  });
+
+  it("★ refuses what Better Auth refuses: changed, short, missing, disabled, expired", async () => {
+    const { token, keyId } = await minted();
+    const flipped = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    for (const bad of [flipped, token.slice(0, 40), "", undefined])
+      expect(await findDeviceKey(bad), String(bad)).toBeNull();
+
+    // The rotation overlap: an old key with an expiry still ahead still works.
+    await db
+      .update(apikeys)
+      .set({ expiresAt: new Date(Date.now() + 60_000) })
+      .where(eq(apikeys.id, keyId));
+    expect((await findDeviceKey(token))?.id).toBe(keyId);
+
+    await db
+      .update(apikeys)
+      .set({ expiresAt: new Date(Date.now() - 1_000) })
+      .where(eq(apikeys.id, keyId));
+    expect(await findDeviceKey(token)).toBeNull();
+
+    await db.update(apikeys).set({ expiresAt: null, enabled: false }).where(eq(apikeys.id, keyId));
+    expect(await findDeviceKey(token)).toBeNull();
+  });
+
+  it("★ on real agent requests, counts agreement with Better Auth's answer", async () => {
+    const { token, keyId } = await minted();
+    takeTally();
+    const call = (key: string) =>
+      app.request("/api/agent/v1/whoami", { headers: { "x-api-key": key } });
+    expect((await call(token)).status).toBe(200);
+    expect((await call(`${token.slice(0, -1)}Z`)).status).toBe(401);
+    expect((await call("hpc_dk_short")).status).toBe(401);
+    expect(takeTally()).toEqual({ agree: 3, disagree: 0, byKey: { [keyId]: 1 } });
+  });
+
+  it("a disagreement is counted, not hidden", async () => {
+    const { token, keyId } = await minted();
+    takeTally();
+    await compareWithBetterAuth(token, null);
+    await compareWithBetterAuth("hpc_dk_nothing", keyId);
+    expect(takeTally()).toEqual({ agree: 0, disagree: 2, byKey: {} });
   });
 });

@@ -1,4 +1,10 @@
 /** Centralized env access. Nothing outside this module reads process.env. */
+
+export function idleMinutes(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 60 ? n : 15;
+}
+
 export const config = {
   databaseUrl: process.env.DATABASE_URL,
   apiPort: Number(process.env.API_PORT ?? 3001),
@@ -10,18 +16,11 @@ export const config = {
   tz: process.env.TZ ?? "America/New_York",
 
   /**
-   * Set ONLY in the cluster (the chart sets `.arch.internal`). The UI and the
-   * API are two different ingress hosts, so the session cookie has to be
-   * domain-scoped to travel between them.
-   *
-   * ⚠️ Must stay UNSET in local dev. A `Domain=.arch.internal` cookie is
-   * invalid for `localhost` and the browser drops it silently, which presents
-   * as "sign-in returns 200, then every protected request 401s".
-   *
-   * These are subdomains of one registrable domain, so they are same-SITE:
-   * SameSite=Lax is correct and no Secure/TLS is required. X4 is not in the way.
+   * ADR 0016 — the portal asks for the password again when homeparentcontrol
+   * hasn't been used for this long. 1 to 60; anything else means 15, so it can
+   * be shortened for a test but never switched off.
    */
-  cookieDomain: process.env.COOKIE_DOMAIN?.trim() || undefined,
+  confirmAfterIdleMinutes: idleMinutes(process.env.CONFIRM_AFTER_IDLE_MINUTES),
 
   /** Requests per minute per caller on /api/*. See middleware/rate-limit.ts. */
   rateLimitPerMin: Number(process.env.RATE_LIMIT_PER_MIN ?? 600),

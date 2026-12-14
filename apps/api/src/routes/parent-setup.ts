@@ -72,7 +72,7 @@ const removeChildBody = z.object({ confirm: z.literal("REMOVE") });
  */
 export async function handleRemoveChild(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const childId = c.req.param("id");
   if (!childId) return fail(c, 400, "missing child id");
 
@@ -107,7 +107,7 @@ export async function handleRemoveChild(c: Context<{ Variables: ParentVariables 
   });
 
   log.warn(
-    { event: "child.removed", child_id: child.id, devices_removed: removed, by: user.id },
+    { event: "child.removed", child_id: child.id, devices_removed: removed, by: person.id },
     "child removed by a parent",
   );
   return c.json({ child_id: child.id, devices_removed: removed });
@@ -127,7 +127,7 @@ const deviceBody = z.object({
  */
 export async function handleCreateDevice(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const parsed = deviceBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return fail(c, 400, "malformed device");
 
@@ -163,7 +163,7 @@ export async function handleCreateDevice(c: Context<{ Variables: ParentVariables
     .returning({ id: devices.id });
   if (!device) return fail(c, 409, "the device was not created");
 
-  const issued = await issueCode(householdId, device.id, user.id);
+  const issued = await issueCode(householdId, device.id, person.id);
   return c.json({ device_id: device.id, ...issued }, 201);
 }
 
@@ -177,7 +177,7 @@ export async function handleCreateDevice(c: Context<{ Variables: ParentVariables
  */
 export async function handleReissueCode(c: Context<{ Variables: ParentVariables }>) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const deviceId = c.req.param("id");
   if (!deviceId) return fail(c, 400, "missing device id");
 
@@ -202,7 +202,7 @@ export async function handleReissueCode(c: Context<{ Variables: ParentVariables 
     .delete(enrollments)
     .where(and(eq(enrollments.deviceId, device.id), isNull(enrollments.consumedAt)));
 
-  const issued = await issueCode(householdId, device.id, user.id);
+  const issued = await issueCode(householdId, device.id, person.id);
   return c.json({ device_id: device.id, ...issued });
 }
 

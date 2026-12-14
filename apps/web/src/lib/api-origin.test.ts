@@ -61,7 +61,8 @@ describe("every fetch targets the API origin", () => {
   it("found the files it is guarding", () => {
     // A guard that scans nothing passes for ever.
     expect(files.some((file) => file.path.endsWith("parent-api.ts"))).toBe(true);
-    expect(files.flatMap((file) => fetchCalls(file.code)).length).toBeGreaterThanOrEqual(4);
+    // Three since ADR 0016 removed the sign-in client: api.ts, parent-api.ts's call and its session check.
+    expect(files.flatMap((file) => fetchCalls(file.code)).length).toBeGreaterThanOrEqual(3);
   });
 
   for (const file of files) {

@@ -43,6 +43,13 @@
       "when": 1790643156681,
       "tag": "0005_window_watch_until",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797209469077,
+      "tag": "0006_parents_in_portal",
+      "breakpoints": true
     }
   ]
 }

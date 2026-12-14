@@ -1,7 +1,6 @@
 import { CONTRACT_MINOR } from "@hpc/contract";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { auth } from "./auth.js";
 import { config } from "./config.js";
 import { requestLogger } from "./middleware/logger.js";
 import {
@@ -9,20 +8,21 @@ import {
   enrolGlobalRateLimiter,
   enrolIpRateLimiter,
 } from "./middleware/rate-limit.js";
-import { signupGate } from "./middleware/signup-gate.js";
+import { type Portal, realPortal } from "./portal.js";
 import { agentApp } from "./routes/agent.js";
 import { enrolApp } from "./routes/enroll.js";
-import { parentApp } from "./routes/parent.js";
+import { createParentApp } from "./routes/parent.js";
 
 /**
  * Build the Hono app.
  *
  * Middleware order is load-bearing:
- *   request log -> cors -> rate limit -> signup gate -> auth handler -> routes
+ *   request log -> cors -> rate limit -> routes
  *
  * The rate limiter goes BEFORE auth so unauthenticated traffic is throttled
  * and the limiter can key off the raw `x-api-key` header rather than a
- * resolved session. Per-route auth (`requireAuth`) lives on the two sub-apps.
+ * resolved session. Auth lives on the sub-apps: the portal's check on the
+ * parent routes (ADR 0016), device keys on the agent routes.
  *
  * The parent routes hand-map their errors to the house's flat `{ error }`;
  * the global `onError` below only answers a throw nothing handled, and the
@@ -33,7 +33,12 @@ import { parentApp } from "./routes/parent.js";
  * middleware. That machinery exists in homecal to carry a legacy client
  * through a deprecation; a greenfield app inherits the debt for nothing.
  */
-export function createApp() {
+export interface AppOptions {
+  /** The portal, for the parent routes. Route tests stand in for it (test/portal.ts). */
+  portal?: Portal;
+}
+
+export function createApp(options: AppOptions = {}) {
   const app = new Hono();
 
   app.use("*", requestLogger);
@@ -59,11 +64,6 @@ export function createApp() {
   if (process.env.NODE_ENV !== "test") {
     app.use("/api/*", apiRateLimiter);
   }
-
-  // §5.5 — public sign-up closes after the first user claims the household.
-  // Must precede the auth handler; it gates one of its routes.
-  app.use("/api/auth/*", signupGate);
-  app.on(["POST", "GET"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 
   // The k8s probe. Distinct from the agent's, below.
   app.get("/health", (c) => c.json({ status: "ok" }));
@@ -93,7 +93,7 @@ export function createApp() {
     });
   });
 
-  app.route("/api/parent/v1", parentApp);
+  app.route("/api/parent/v1", createParentApp(options.portal ?? realPortal()));
 
   // ⚠️ BEFORE agentApp, and on its own instance. `/enroll` is the only
   // unauthenticated write endpoint; `agentApp` applies requireAuth to

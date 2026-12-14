@@ -57,7 +57,7 @@ Mac by hand.
 |---|---|
 | `DATABASE_URL` | `postgres://hpc:<password>@homeparentcontrol-db:5432/homeparentcontrol` |
 | `POSTGRES_PASSWORD` | ⚠️ the **same** password. initdb consumes this one, the API connects with the one inside the URL, and a mismatch surfaces hours later as `password authentication failed`. The script refuses to apply a mismatched pair. |
-| `BETTER_AUTH_SECRET` | signs parent session cookies |
+| `BETTER_AUTH_SECRET` | needed by Better Auth, which since ADR 0016 only checks the Macs' device keys. Goes in milestone 08's second deploy. |
 | `POLICY_SIGNING_KEY` | ⚠️ Ed25519 PKCS#8 PEM, newlines as literal `\n`. See the warning above. |
 
 > ⚠️ **There is deliberately no `cluster-secrets.env.example` in this repo.**
@@ -193,8 +193,9 @@ So on a first deploy the order is necessarily **sync → migrations → api
 starts**. Do step 7 now and come back.
 
 The web pod serves before the api does, so you can already check DNS:
-`http://homeparentcontrol.arch.internal` should render the sign-in page. If
-step 3 was skipped, this is where it bites.
+`http://homeparentcontrol.arch.internal` should send you to homeportal's
+sign-in (ADR 0016). If step 3 was skipped, this is where it bites. The first
+parent the portal lets in creates the household.
 
 ---
 

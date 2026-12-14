@@ -1,19 +1,20 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { admin, apiKey, bearer } from "better-auth/plugins";
-import { count } from "drizzle-orm";
+import { apiKey } from "better-auth/plugins";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import * as schema from "./db/schema.js";
-import { claimFirstHousehold } from "./lib/bootstrap.js";
 import { log } from "./lib/logger.js";
 
 /**
- * Two callers, one auth system (§5.8):
- *   - the parent, on a better-auth session cookie, under /api/parent/v1/*
- *   - the agent, on `x-api-key: hpc_dk_…`,          under /api/agent/v1/*
+ * ⚠️ Since ADR 0016, the Macs' device keys only: `x-api-key: hpc_dk_…` under
+ * /api/agent/v1/*. Parents sign in through homeportal (`portal.ts`), and none
+ * of Better Auth's own routes are mounted. Its email and password, admin and
+ * bearer plugins are gone; its tables go in the second deploy, when the
+ * device-key check moves into this app (`lib/device-key-check.ts`).
  *
- * `enableSessionForAPIKeys` is what lets a single `requireAuth` serve both.
+ * `enableSessionForAPIKeys` is what turns a key into a Session for
+ * `requireAgentAuth`.
  */
 export const auth = betterAuth({
   /**
@@ -37,12 +38,11 @@ export const auth = betterAuth({
     schema,
   }),
   trustedOrigins: config.corsOrigins,
-  emailAndPassword: { enabled: true },
   user: {
     additionalFields: {
       // A.21 — marks the one-per-household machine identity that owns every
       // device API key. Declared here so better-auth reads and writes it;
-      // `claimFirstHousehold()` sets it via a raw insert.
+      // `createHousehold()` sets it via a raw insert.
       isService: { type: "boolean", required: false, defaultValue: false },
     },
   },
@@ -54,22 +54,8 @@ export const auth = betterAuth({
     // Postgres generates the UUIDs (`uuid().primaryKey().defaultRandom()`),
     // not better-auth.
     database: { generateId: false },
-    // The UI is homeparentcontrol.arch.internal and the API is
-    // homeparentcontrol-api.arch.internal — two hosts, so the session cookie
-    // needs Domain=.arch.internal to travel to both. Same registrable domain,
-    // so this is same-SITE and SameSite=Lax still applies; no TLS needed (X4).
-    //
-    // ⚠️ Only when COOKIE_DOMAIN is set. In local dev it is unset and cookies
-    // stay host-scoped to localhost, because a .arch.internal cookie is
-    // invalid there and the browser drops it silently — which looks exactly
-    // like "sign-in 200, then 401 on every protected request".
-    ...(config.cookieDomain
-      ? { crossSubDomainCookies: { enabled: true, domain: config.cookieDomain } }
-      : {}),
   },
   plugins: [
-    admin(),
-    bearer(),
     apiKey({
       apiKeyHeaders: "x-api-key",
       defaultPrefix: "hpc_dk_",
@@ -100,40 +86,4 @@ export const auth = betterAuth({
       rateLimit: { enabled: false },
     }),
   ],
-  databaseHooks: {
-    user: {
-      create: {
-        // The first human to sign up becomes the better-auth admin. This is
-        // all `before` can do — the row does not exist yet, so there is no id
-        // to hang a household membership off. See lib/bootstrap.ts.
-        before: async (user) => {
-          const [result] = await db.select({ value: count() }).from(schema.users);
-          if (result?.value === 0) {
-            return { data: { ...user, role: "admin" } };
-          }
-          return { data: user };
-        },
-        // §5.5's first-run claim. Runs after the user row commits, so it has
-        // an id, and is idempotent (no-ops once a household exists).
-        //
-        // No recursion risk: the service user it creates is a raw drizzle
-        // insert, which bypasses the adapter and therefore never re-enters
-        // these hooks. Minting it through `auth.api` instead WOULD recurse,
-        // and would not enlist in the claim's transaction.
-        after: async (user) => {
-          try {
-            await claimFirstHousehold();
-          } catch (err) {
-            // Do NOT rethrow: the user row is already committed, so throwing
-            // here would report a failed sign-up for an account that exists.
-            // `claimFirstHouseholdAtBoot()` repairs this on next start.
-            log.error(
-              { event: "household.claim_failed", user_id: user.id, err },
-              "first-run claim failed — restart the API to repair",
-            );
-          }
-        },
-      },
-    },
-  },
 });

@@ -386,7 +386,7 @@ async function endCredential(
   opts: EndOptions & { action: "revoke" | "decommission"; confirmWord: string },
 ) {
   const householdId = c.get("householdId");
-  const user = c.get("user");
+  const person = c.get("person");
   const deviceId = c.req.param("id");
   if (!deviceId) return fail(c, 400, "missing device id");
 
@@ -409,7 +409,7 @@ async function endCredential(
   await db.transaction((tx) => endDevice(tx, device, opts));
 
   log.warn(
-    { event: `device.${opts.action}`, action: opts.action, device_id: device.id, by: user.id },
+    { event: `device.${opts.action}`, action: opts.action, device_id: device.id, by: person.id },
     "device ended by a parent",
   );
 

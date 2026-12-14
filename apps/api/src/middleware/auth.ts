@@ -1,32 +1,24 @@
 import { createMiddleware } from "hono/factory";
 import { auth } from "../auth.js";
 import { isRateLimitError } from "../lib/auth-errors.js";
+import { compareWithBetterAuth } from "../lib/device-key-check.js";
 import { ProblemError } from "../lib/problem.js";
 
 type Session = typeof auth.$Infer.Session;
 
-/** Context set by `requireAuth`. Sub-apps mounting it should declare this. */
+/** Context set by `requireAgentAuth`: the device key's service user, and the key as a Session. */
 export type AuthVariables = {
   user: Session["user"];
   session: Session["session"];
 };
 
 /**
- * One middleware for both callers. `enableSessionForAPIKeys` makes the apiKey
- * plugin synthesise a Session from an `x-api-key` header, so a parent's cookie
- * and an agent's device key both resolve through `getSession`.
- *
- * (homecal imports `auth` dynamically here to dodge an import cycle. There is
- * no cycle in this tree and `db` is a lazy postgres-js client, so a static
- * import is fine and keeps the types direct.)
- */
-/**
  * Resolve a session from request headers, classifying the two failure modes.
  *
- * Shared by both callers because the classification — particularly telling a
- * throttle apart from a bad credential (X2) — must not be duplicated. The
- * *shape* of the response differs per sub-app: parent routes get the house's
- * flat `{ error }`, agent routes get RFC 9457 `problem+json` + `hpc_action`.
+ * `enableSessionForAPIKeys` makes the apiKey plugin synthesise a Session from
+ * an `x-api-key` header. Since ADR 0016 the device keys are the only callers:
+ * parents go through the portal's check. Telling a throttle apart from a bad
+ * credential (X2) still matters.
  */
 export async function resolveSession(
   headers: Headers,
@@ -45,40 +37,21 @@ export async function resolveSession(
   }
 }
 
-export const requireAuth = createMiddleware<{ Variables: AuthVariables }>(async (c, next) => {
-  // Better Auth throws `APIError` from inside `getSession` when the request
-  // carries an invalid, expired or disabled key. Treat that as an auth
-  // failure rather than letting it bubble up as a 500.
-  let session: Awaited<ReturnType<typeof auth.api.getSession>>;
-  try {
-    session = await auth.api.getSession({ headers: c.req.raw.headers });
-  } catch (err) {
-    // A quota error is not an auth failure — surface it as 429 so an
-    // exhausted key is distinguishable from an invalid one. See X2.
-    if (isRateLimitError(err)) {
-      return c.json({ error: "Too many requests", code: "RATE_LIMITED" }, 429);
-    }
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  if (!session) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  c.set("user", session.user);
-  c.set("session", session.session);
-  return next();
-});
-
 /**
  * The agent sub-app's auth.
  *
- * Identical logic to `requireAuth`, different failure shape: it throws so the
- * agent-scoped `onError` can emit `problem+json` with an `hpc_action`. That
- * matters most for 401 — X1b makes `halt_sync_keep_enforcing` the single most
+ * It throws so the agent-scoped `onError` can emit `problem+json` with an
+ * `hpc_action`. That matters most for 401 — X1b makes `halt_sync_keep_enforcing` the single most
  * important mapping on the wire, and a flat `{ error }` carries no action at
  * all, leaving a revoked device with no defined behaviour.
  */
 export const requireAgentAuth = createMiddleware<{ Variables: AuthVariables }>(async (c, next) => {
   const result = await resolveSession(c.req.raw.headers);
+  // ADR 0016, deploy 1: our own check runs beside Better Auth's and only counts. Better Auth's answer is the one used.
+  await compareWithBetterAuth(
+    c.req.header("x-api-key"),
+    result.ok ? (result.session.session.id as string) : null,
+  );
   if (!result.ok) {
     throw new ProblemError(result.reason === "rate_limited" ? "rateLimited" : "unauthorized");
   }

@@ -5,6 +5,7 @@ import {
   type TripwireSeverity,
 } from "@hpc/contract";
 import { apiBaseUrl } from "./api.js";
+import { leaveFor, type Refusal, refusalOf } from "./portal.js";
 
 /**
  * The parent API, typed.
@@ -33,25 +34,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBaseUrl()}${BASE}${path}`, {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
-    // The parent session is a cookie; the agent's `x-api-key` never appears
-    // in this app.
+    // The portal's session is a cookie on .arch.internal; the agent's
+    // `x-api-key` never appears in this app.
     credentials: "include",
     cache: "no-store",
   });
   if (response.status === 204) return undefined as T;
 
-  // ⚠️ A 401 means the session expired, and every page in this app needs
-  // one. Handled here rather than in eight `catch` blocks, because the one
-  // that gets forgotten shows a parent "Request failed (401)" on the page
-  // they opened to settle an argument.
-  if (response.status === 401 && typeof window !== "undefined") {
-    window.location.href = "/sign-in";
-  }
-
   const body = (await response.json().catch(() => null)) as {
     error?: string;
     reason?: string;
   } | null;
+
+  // ⚠️ The portal's refusals (ADR 0016): signed out, the password needed again,
+  // no access. Handled here rather than in eight `catch` blocks, because the
+  // one that gets forgotten shows a parent "Request failed (401)" on the page
+  // they opened to settle an argument.
+  const refusal = refusalOf(response.status, body);
+  if (refusal && typeof window !== "undefined") leaveFor(refusal);
   if (!response.ok) {
     throw new ParentApiError(
       response.status,
@@ -64,6 +64,36 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 const post = <T>(path: string, body?: unknown) =>
   call<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+// ── Who is signed in (ADR 0016)
+
+export interface Me {
+  user: { id: string; name: string; email: string };
+  /** The portal's web address: name, email and password are changed there. */
+  portalUrl: string;
+}
+
+/**
+ * The session gate's question. Unlike `call`, a portal refusal comes back as
+ * an answer rather than a page change, so the gate decides. Anything else
+ * that isn't a 200 throws, with its status (503: the portal didn't answer).
+ */
+export async function getSession(): Promise<
+  { status: "ok"; me: Me } | { status: "refused"; refusal: Refusal }
+> {
+  const response = await fetch(`${apiBaseUrl()}${BASE}/me`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  const body = (await response.json().catch(() => null)) as (Me & { error?: string }) | null;
+  if (response.ok && body?.user) return { status: "ok", me: body };
+  const refusal = refusalOf(response.status, body);
+  if (refusal) return { status: "refused", refusal };
+  throw new ParentApiError(response.status, body?.error ?? `Request failed (${response.status})`);
+}
+
+/** The Lock button: the next request asks for the password again. */
+export const lock = () => post<{ ok: true }>("/lock");
 
 // ── Today
 
