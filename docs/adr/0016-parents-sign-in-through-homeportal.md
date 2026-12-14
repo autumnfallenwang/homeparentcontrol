@@ -46,8 +46,11 @@ At the time: one parent, one household, six children, two active Macs.
 1. Better Auth keeps checking them. Beside it, our own check (`lib/device-key-check.ts`) reads the same row Better
    Auth stored — SHA-256 of the key, base64url without padding, enabled, not expired — and only counts whether it
    agrees. `device_key.tally` is logged hourly; any difference is logged at once (`device_key.disagree`, key IDs only).
-2. After a day in which both Macs' requests agreed every time, our check replaces Better Auth's, and Better Auth, its
-   tables and `BETTER_AUTH_SECRET` go. The keys themselves stay as they are: no Mac needs a new one.
+2. After a day in which both Macs' requests agreed every time, our check replaces Better Auth's, and our own mint
+   writes keys in Better Auth's format. Better Auth leaves the code. Its tables stay one step longer, so the image from
+   deploy 1 could still be rolled back to.
+3. Then the tables, the service user's link, the X2 guards, the link by email, and `BETTER_AUTH_SECRET` go. The keys
+   themselves stay as they are throughout: no Mac needs a new one.
 
 ## Consequences
 

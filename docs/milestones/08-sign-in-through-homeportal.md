@@ -19,9 +19,13 @@ their foreign keys); Better Auth trimmed to the device keys; our own key check r
 counting agreement. Web: the session gate, the portal's sign-in and password page, Lock and Portal in
 the menu; the sign-in page, Sign out and the sign-up gate gone.
 
-**Deploy 2 — after a day of agreement.** Our key check replaces Better Auth's; Better Auth, its
-tables, the X2 guards, the transitional email link and `BETTER_AUTH_SECRET`/`COOKIE_DOMAIN` go (the
-chart keeps what the running image needs until the image that doesn't is live).
+**Deploy 2 — after a day of agreement.** Our key check replaces Better Auth's, and our own mint
+writes keys in its format; Better Auth leaves the code. Prepared on the branch
+`deploy-2-own-key-check` (API 522 tests, a key Better Auth minted kept as a fixture; falsified with a
+hex hash and with disabled keys accepted). Schema unchanged, so deploy 1's image stays a rollback.
+
+**Then a cleanup deploy:** Better Auth's tables, the service user's link, the X2 guards, the
+transitional email link, and `BETTER_AUTH_*`/`COOKIE_DOMAIN` in the chart and the secret.
 
 ## Exit criteria
 
@@ -36,10 +40,15 @@ chart keeps what the running image needs until the image that doesn't is live).
       after the idle time, a wrong one refused there and logged; Lock asked at once; signing out from
       the password page; the portal stopped (the page waits, the Mac's key still works); a grant
       recorded under the portal ID. No errors, no key-check disagreement.
-- [ ] Deploy 1 live: the parent's first visit links them; both Macs keep syncing
+- [x] Deploy 1 live, Ivy's Mac mini syncing through it
+- [ ] The parent's first visit links them (`parent.linked` in the log)
 - [ ] A day of `device_key.tally` with both Macs agreeing and no `device_key.disagree`
-- [ ] Deploy 2 live: both Macs keep syncing on our check; Better Auth gone
+- [ ] Deploy 2 live: both Macs keep syncing on our check
+- [ ] Cleanup deploy: Better Auth's tables and secret gone
 
 ## Progress notes
 
 - 2026-12-13 — deploy 1 built and tested locally.
+- 2026-12-14 01:15 UTC — deploy 1 live (`2846d85`), Synced and Healthy; migration 0006 applied. Ivy's
+  Mac mini syncing through the new pod, no `device_key.disagree`. Aaron's Macbook asleep (last sync
+  about two hours earlier). Waiting for the parent's first visit (the link by email) and the tally.
