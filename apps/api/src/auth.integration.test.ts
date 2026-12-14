@@ -5,12 +5,7 @@ import { createApp } from "./app.js";
 import { closeDb, db } from "./db/index.js";
 import { apikeys, children, devices, households, users } from "./db/schema.js";
 import { assertNoRateLimitedDeviceKeys } from "./lib/assert-x2.js";
-import {
-  compareWithBetterAuth,
-  findDeviceKey,
-  hashDeviceKey,
-  takeTally,
-} from "./lib/device-key-check.js";
+import { findDeviceKey, hashDeviceKey } from "./lib/device-key-check.js";
 import { mintDeviceKey } from "./lib/device-keys.js";
 import { signedIn, testPortal } from "./test/portal.js";
 
@@ -184,7 +179,20 @@ d("A.21 — device keys survive deleting a parent", () => {
   });
 });
 
-d("ADR 0016 — our own device-key check reads Better Auth's keys", () => {
+/**
+ * A throwaway key better-auth 1.4.19 minted in a local test database on
+ * 2026-12-13, and the row it stored, before this app stopped using it. It
+ * opens nothing anywhere: it pins the format every Mac's key is in.
+ */
+const MADE_BY_BETTER_AUTH = {
+  token: "hpc_dk_FuuurpVruyVfoSHgVnloXmyXJnmrjWPXVGDehpYceSWAtxEihoiWKFlhIBRrwZTQ",
+  key: "4VjqSZAcLOY0utEshYA03FTZZCdtQP_UgRAmmpLv5rc",
+  start: "hpc_dk",
+  prefix: "hpc_dk_",
+  permissions: '{"device":["sync","policy:read","events:write"]}',
+} as const;
+
+d("ADR 0016 — this app's own device-key check", () => {
   async function minted() {
     const h = await claimedHousehold();
     const deviceId = await deviceFor(h.id);
@@ -195,57 +203,79 @@ d("ADR 0016 — our own device-key check reads Better Auth's keys", () => {
       label: "Lucy's Mac mini",
     });
     await db.update(devices).set({ apiKeyId: key.keyId }).where(eq(devices.id, deviceId));
-    return { ...key, serviceUserId: h.serviceUserId };
+    return { ...key, serviceUserId: h.serviceUserId, deviceId };
   }
 
-  it("★ a key Better Auth 1.4.19 made is found, by the hash Better Auth stored", async () => {
-    const { token, keyId, serviceUserId } = await minted();
-    expect(token).toMatch(/^hpc_dk_[A-Za-z]{64}$/);
-    const [row] = await db.select({ key: apikeys.key }).from(apikeys).where(eq(apikeys.id, keyId));
-    expect(row?.key).toBe(hashDeviceKey(token));
-    expect(row?.key).toHaveLength(43);
-    expect(await findDeviceKey(token)).toMatchObject({ id: keyId, userId: serviceUserId });
+  it("★ reads a key better-auth made, as better-auth stored it", async () => {
+    const h = await claimedHousehold();
+    const deviceId = await deviceFor(h.id);
+    const [row] = await db
+      .insert(apikeys)
+      .values({
+        name: "Fixture Mac",
+        start: MADE_BY_BETTER_AUTH.start,
+        prefix: MADE_BY_BETTER_AUTH.prefix,
+        key: MADE_BY_BETTER_AUTH.key,
+        userId: h.serviceUserId,
+        rateLimitEnabled: false,
+        permissions: MADE_BY_BETTER_AUTH.permissions,
+      })
+      .returning({ id: apikeys.id });
+    await db.update(devices).set({ apiKeyId: row?.id }).where(eq(devices.id, deviceId));
+    expect(hashDeviceKey(MADE_BY_BETTER_AUTH.token)).toBe(MADE_BY_BETTER_AUTH.key);
+    expect((await findDeviceKey(MADE_BY_BETTER_AUTH.token))?.id).toBe(row?.id);
+    const res = await app.request("/api/agent/v1/whoami", {
+      headers: { "x-api-key": MADE_BY_BETTER_AUTH.token },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ device_id: deviceId, key_id: row?.id });
   });
 
-  it("★ refuses what Better Auth refuses: changed, short, missing, disabled, expired", async () => {
+  it("★ mints keys in better-auth's format: prefix, 64 letters, hash, start, scopes", async () => {
+    const { token, keyId, serviceUserId } = await minted();
+    expect(token).toMatch(/^hpc_dk_[A-Za-z]{64}$/);
+    const [row] = await db.select().from(apikeys).where(eq(apikeys.id, keyId));
+    expect(row).toMatchObject({
+      key: hashDeviceKey(token),
+      start: token.slice(0, 6),
+      prefix: "hpc_dk_",
+      userId: serviceUserId,
+      enabled: true,
+      rateLimitEnabled: false,
+      expiresAt: null,
+    });
+    expect(row?.key).toHaveLength(43);
+    expect(JSON.parse(row?.permissions ?? "null")).toEqual({
+      device: ["sync", "policy:read", "events:write"],
+    });
+    const second = await minted();
+    expect(second.token).not.toBe(token);
+  });
+
+  it("★ refuses a changed, short, missing, disabled or expired key, with 401", async () => {
     const { token, keyId } = await minted();
     const flipped = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
     for (const bad of [flipped, token.slice(0, 40), "", undefined])
       expect(await findDeviceKey(bad), String(bad)).toBeNull();
+    const call = () => app.request("/api/agent/v1/whoami", { headers: { "x-api-key": token } });
 
     // The rotation overlap: an old key with an expiry still ahead still works.
     await db
       .update(apikeys)
       .set({ expiresAt: new Date(Date.now() + 60_000) })
       .where(eq(apikeys.id, keyId));
-    expect((await findDeviceKey(token))?.id).toBe(keyId);
+    expect((await call()).status).toBe(200);
 
     await db
       .update(apikeys)
       .set({ expiresAt: new Date(Date.now() - 1_000) })
       .where(eq(apikeys.id, keyId));
-    expect(await findDeviceKey(token)).toBeNull();
+    expect((await call()).status).toBe(401);
 
     await db.update(apikeys).set({ expiresAt: null, enabled: false }).where(eq(apikeys.id, keyId));
-    expect(await findDeviceKey(token)).toBeNull();
-  });
-
-  it("★ on real agent requests, counts agreement with Better Auth's answer", async () => {
-    const { token, keyId } = await minted();
-    takeTally();
-    const call = (key: string) =>
-      app.request("/api/agent/v1/whoami", { headers: { "x-api-key": key } });
-    expect((await call(token)).status).toBe(200);
-    expect((await call(`${token.slice(0, -1)}Z`)).status).toBe(401);
-    expect((await call("hpc_dk_short")).status).toBe(401);
-    expect(takeTally()).toEqual({ agree: 3, disagree: 0, byKey: { [keyId]: 1 } });
-  });
-
-  it("a disagreement is counted, not hidden", async () => {
-    const { token, keyId } = await minted();
-    takeTally();
-    await compareWithBetterAuth(token, null);
-    await compareWithBetterAuth("hpc_dk_nothing", keyId);
-    expect(takeTally()).toEqual({ agree: 0, disagree: 2, byKey: {} });
+    expect((await call()).status).toBe(401);
+    expect(
+      (await app.request("/api/agent/v1/whoami", { headers: { "x-api-key": flipped } })).status,
+    ).toBe(401);
   });
 });

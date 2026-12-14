@@ -43,15 +43,10 @@ import { ProblemError } from "../lib/problem.js";
 export async function handleCredentialRotate(c: Context): Promise<Response> {
   const deviceId = c.get("deviceId") as string;
   const householdId = c.get("householdId") as string;
-  const user = c.get("user") as { id: string; isService?: boolean };
-
-  // A.21 — device keys are owned by the household's `isService` user, never
-  // by a human parent. A rotation that re-parented a key to whoever happened
-  // to call would quietly make a device's credential deletable by removing a
-  // person from the household.
-  if (user.isService !== true) {
-    throw new ProblemError("scopeViolation", "only a device credential may rotate itself");
-  }
+  // A.21 — device keys are owned by the household's service user, never by a
+  // parent. Only a device key reaches this route (ADR 0016: the agent routes
+  // accept nothing else), and the new key goes to the same owner as the old.
+  const key = c.get("deviceKey") as { id: string; userId: string };
 
   const [device] = await db
     .select({
@@ -96,7 +91,7 @@ export async function handleCredentialRotate(c: Context): Promise<Response> {
   // holds a working credential and simply tries again — the opposite order
   // would strand it.
   const minted = await mintDeviceKey({
-    serviceUserId: user.id,
+    serviceUserId: key.userId,
     deviceId: device.id,
     householdId,
     label: device.label ?? "device",
@@ -106,7 +101,7 @@ export async function handleCredentialRotate(c: Context): Promise<Response> {
 
   await db.transaction(async (tx) => {
     // The old key stays ENABLED — that is the overlap. It simply gains an
-    // expiry, which better-auth enforces itself, so the window closes even if
+    // expiry, which the key check enforces itself, so the window closes even if
     // the nightly job never runs.
     await tx.update(apikeys).set({ expiresAt }).where(eq(apikeys.id, previousKeyId));
 
@@ -150,7 +145,7 @@ export const ROTATE_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
  * Close every overlap window that has passed. Called by the nightly job.
  *
  * ⚠️ Belt and braces. `apikeys.expiresAt` already ends the window on its own,
- * inside better-auth. This disables the row as well and clears the pointer,
+ * in `findDeviceKey`. This disables the row as well and clears the pointer,
  * so an expired credential cannot be resurrected by someone clearing an
  * `expiresAt` they assumed was stale data.
  */

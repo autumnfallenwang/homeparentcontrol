@@ -100,7 +100,7 @@ export const jobs: Job[] = [
       await pruneRetention();
       // Close every credential-rotation overlap whose 24 h has passed.
       // ⚠️ Belt and braces — `apikeys.expiresAt` already ends the window
-      // inside better-auth, so a night when this job does not run costs
+      // in `findDeviceKey`, so a night when this job does not run costs
       // nothing. It disables the superseded row as well, so an expired
       // credential cannot come back by someone clearing an `expiresAt` they
       // took for stale data.

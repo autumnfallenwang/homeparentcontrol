@@ -2,7 +2,6 @@ import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
-import { auth } from "../auth.js";
 import { closeDb, db } from "../db/index.js";
 import {
   apikeys,
@@ -14,6 +13,7 @@ import {
   scheduleWindows,
   users,
 } from "../db/schema.js";
+import { findDeviceKey } from "../lib/device-key-check.js";
 import { mintDeviceKey } from "../lib/device-keys.js";
 import { publishPolicy } from "../policy/publish.js";
 import { getSigningKey } from "../policy/signing.js";
@@ -219,9 +219,8 @@ d("GET /policy — auth and scope", () => {
   });
 
   /**
-   * ✅ B4, closed 2026-09-20. better-auth 1.4.19 accepts the §5.9 permissions
-   * shape, round-trips it, and enforces it. So device keys carry one scope per
-   * endpoint rather than full authority, and the resolver checks them.
+   * ✅ B4, closed 2026-09-20. Device keys carry one scope per endpoint rather
+   * than full authority, and the resolver checks them.
    */
   it("refuses a key that lacks the endpoint's scope", async () => {
     const f = await seedEnrolledDevice();
@@ -252,18 +251,10 @@ d("GET /policy — auth and scope", () => {
     });
   });
 
-  /**
-   * ⚠️ MEASURED, not documented. better-auth 1.4.19 reuses the API key's id as
-   * the synthesised session's id, which is how `requireDevice` resolves the
-   * caller in one lookup. If a future version changes it, this fails here
-   * rather than silently serving the wrong device's policy.
-   */
-  it("the API-key session id IS the key id", async () => {
+  /** ADR 0016 — the key the Mac presents is found by its own row id, which `devices.api_key_id` holds. */
+  it("the key found IS the device's key row", async () => {
     const f = await seedEnrolledDevice();
-    const session = await auth.api.getSession({
-      headers: new Headers({ "x-api-key": f.token }),
-    });
-    expect(session?.session.id).toBe(f.keyId);
+    expect((await findDeviceKey(f.token))?.id).toBe(f.keyId);
   });
 });
 

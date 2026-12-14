@@ -1,4 +1,12 @@
-import { auth } from "../auth.js";
+import { randomInt } from "node:crypto";
+import { db } from "../db/index.js";
+import { apikeys } from "../db/schema.js";
+import { hashDeviceKey } from "./device-key-check.js";
+
+const PREFIX = "hpc_dk_";
+const LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** As better-auth made them before ADR 0016: the prefix, then 64 letters (about 365 bits). */
+const KEY_LENGTH = 64;
 
 /**
  * What a device credential may do. Nothing else in the system mints keys, so
@@ -30,44 +38,40 @@ export interface MintedDeviceKey {
 }
 
 /**
- * ★ X2, PLACE 2 OF 4 — the only place a device credential is ever minted.
+ * ★ The only place a device credential is ever minted (ADR 0016).
  *
- * ⚠️ `apikeys.rateLimitEnabled` DEFAULTS TO TRUE in the schema (better-auth's
- * own shape). That default is the trap: any mint that omits the flag produces
- * an armed key that throttles at 10 requests per 24h. Measured: request 11
- * onward fails, and without `lib/auth-errors.ts` to classify it, it fails as
- * 401 Unauthorized. The agent maps 401 to `halt_sync_keep_enforcing`, so such
- * a device stops syncing about ten minutes after enrolment, claims its
- * credential was revoked, and goes on enforcing a policy it can never
- * update again.
+ * The row is written exactly as better-auth 1.4.19 wrote one — the prefix and
+ * 64 letters, stored as SHA-256 base64url with the first 6 characters in
+ * `start`, permissions and metadata as JSON text — so `findDeviceKey` reads
+ * old and new keys alike, and the image from before ADR 0016 could still read
+ * a key minted here if it ever had to be rolled back to.
  *
- * This function exists so there is exactly ONE call site to get right.
- * Do not call `auth.api.createApiKey` anywhere else.
- *
- * The plugin-level switch (place 1, `auth.ts`) should already make this
- * redundant. It is set anyway: two independent switches, plus a boot assertion
- * (place 3) that refuses to start if a row ever has it true, plus B2 (place 4).
+ * ⚠️ X2, PLACE 2 OF 4 — `rateLimitEnabled: false` stays for that rollback: the
+ * column DEFAULTS to true, and better-auth would throttle such a key at 10
+ * requests per 24h, which the agent reads as a revoked credential. This app's
+ * own check ignores the column. The guards go once better-auth's tables do.
  */
 export async function mintDeviceKey(input: MintDeviceKeyInput): Promise<MintedDeviceKey> {
-  const key = await auth.api.createApiKey({
-    body: {
+  let token = PREFIX;
+  for (let i = 0; i < KEY_LENGTH; i++) token += LETTERS[randomInt(LETTERS.length)];
+
+  const [row] = await db
+    .insert(apikeys)
+    .values({
       name: input.label,
-      prefix: "hpc_dk_",
+      start: token.slice(0, 6),
+      prefix: PREFIX,
+      key: hashDeviceKey(token),
       userId: input.serviceUserId,
+      enabled: true,
       // ★ THE LINE. Do not remove, do not flip, do not "tidy up".
       rateLimitEnabled: false,
-      metadata: {
-        deviceId: input.deviceId,
-        householdId: input.householdId,
-      },
       // §5.9 — one scope per endpoint, so a leaked device key cannot do more
-      // than a device needs to. ✅ B4 closed 2026-09-20: better-auth 1.4.19
-      // accepts this exact shape, round-trips it through `verifyApiKey`, and
-      // genuinely enforces it (a permission not granted returns valid:false).
-      // Spread: the const assertion makes the array readonly, better-auth wants mutable.
-      permissions: { device: [...DEVICE_PERMISSIONS.device] },
-    },
-  });
-
-  return { token: key.key, keyId: key.id };
+      // than a device needs to.
+      permissions: JSON.stringify({ device: [...DEVICE_PERMISSIONS.device] }),
+      metadata: JSON.stringify({ deviceId: input.deviceId, householdId: input.householdId }),
+    })
+    .returning({ id: apikeys.id });
+  if (!row) throw new Error("the device key was not stored");
+  return { token, keyId: row.id };
 }

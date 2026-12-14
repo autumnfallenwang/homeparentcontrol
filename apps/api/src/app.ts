@@ -58,9 +58,8 @@ export function createApp(options: AppOptions = {}) {
   app.use("*", cors({ origin: config.corsOrigins, credentials: true }));
 
   // Skipped under NODE_ENV=test so the in-memory store cannot bleed between
-  // tests. B2 depends on this: it needs to isolate better-auth's per-key
-  // limiter from this one, which is a different mechanism with a different
-  // (honest) failure mode.
+  // tests. B2 depends on this: a device key must survive a day of syncs
+  // through this limiter alone.
   if (process.env.NODE_ENV !== "test") {
     app.use("/api/*", apiRateLimiter);
   }

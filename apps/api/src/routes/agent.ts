@@ -2,7 +2,7 @@ import { and, desc, eq, gt, lte, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "../db/index.js";
-import { apikeys, devices, policyVersions } from "../db/schema.js";
+import { devices, policyVersions } from "../db/schema.js";
 import type { DevicePermission } from "../lib/device-keys.js";
 import { agentOnError, ProblemError } from "../lib/problem.js";
 import { type AuthVariables, requireAgentAuth } from "../middleware/auth.js";
@@ -35,20 +35,14 @@ agentApp.use("*", requireAgentAuth);
  * *its own* `device_id` and nothing else" — so every agent handler needs this,
  * and scope is the actual security control here, not the transport (X4).
  *
- * ⚠️ MEASURED, not documented: better-auth 1.4.19 synthesises the API-key
- * session using the **key's own id as the session id**, so `session.id` is the
- * `apikeys.id` that `devices.api_key_id` points at. Verified directly against
- * `verifyApiKey().key.id`. If a future version changes that, this lookup finds
- * no row and the caller gets 403 — fail-closed, and enforcement continues per
- * X1b. `policy.integration.test.ts` pins the equivalence so the break shows up
- * in CI rather than in production.
+ * The key's own row id is what `devices.api_key_id` points at (ADR 0016: the
+ * key is found by `lib/device-key-check.ts`, no session in between).
  */
 /**
  * Does this key carry the scope the route needs?
  *
- * better-auth stores `permissions` as a JSON string on the row. Read here
- * rather than via `verifyApiKey` so the check costs no extra round trip — the
- * device lookup already has to happen.
+ * `permissions` is a JSON string on the row, as better-auth wrote it and
+ * `lib/device-keys.ts` still does. The key lookup already read it.
  *
  * ⚠️ Absent permissions means a key minted before scoping existed. Treated as
  * unscoped-and-allowed so an in-flight device is not locked out by a deploy;
@@ -66,22 +60,20 @@ function hasPermission(raw: string | null, needed: DevicePermission): boolean {
 
 function deviceResolver(opts: { allowDecommissioned: boolean; permission?: DevicePermission }) {
   return createMiddleware<{ Variables: AgentVariables }>(async (c, next) => {
-    const session = c.get("session") as { id?: string } | undefined;
-    if (!session?.id) throw new ProblemError("unauthorized");
+    const key = c.get("deviceKey");
+    if (!key) throw new ProblemError("unauthorized");
 
     const [device] = await db
       .select({
         id: devices.id,
         householdId: devices.householdId,
         status: devices.status,
-        permissions: apikeys.permissions,
       })
       .from(devices)
-      .innerJoin(apikeys, eq(apikeys.id, session.id))
       // ★ The CURRENT key, or the superseded one inside its 24 h overlap.
       //
       // ⚠️ Matching only `api_key_id` makes the overlap worthless. The old
-      // key still AUTHENTICATES — better-auth's row is enabled and unexpired
+      // key still AUTHENTICATES — its row is enabled and unexpired
       // — but `devices.api_key_id` already points at the new one, so the
       // lookup finds nothing and the device gets a 403. 403 maps to
       // `halt_sync_keep_enforcing`, which is precisely the stranding the
@@ -93,13 +85,13 @@ function deviceResolver(opts: { allowDecommissioned: boolean; permission?: Devic
       // works immediately after rotation", which failed with 403.
       //
       // The window is bounded by `previous_api_key_expires_at`, and
-      // independently by better-auth's own `expiresAt` on the row — so a
-      // stale pointer here cannot extend a credential's life on its own.
+      // independently by the key row's own `expiresAt` — so a stale pointer
+      // here cannot extend a credential's life on its own.
       .where(
         or(
-          eq(devices.apiKeyId, session.id),
+          eq(devices.apiKeyId, key.id),
           and(
-            eq(devices.previousApiKeyId, session.id),
+            eq(devices.previousApiKeyId, key.id),
             gt(devices.previousApiKeyExpiresAt, sql`now()`),
           ),
         ),
@@ -108,7 +100,7 @@ function deviceResolver(opts: { allowDecommissioned: boolean; permission?: Devic
     if (!device) {
       throw new ProblemError("scopeViolation", "this credential is not bound to a device");
     }
-    if (opts.permission && !hasPermission(device.permissions, opts.permission)) {
+    if (opts.permission && !hasPermission(key.permissions, opts.permission)) {
       throw new ProblemError("scopeViolation", `this credential lacks ${opts.permission}`);
     }
     if (device.status === "decommissioned" && !opts.allowDecommissioned) {
@@ -158,10 +150,12 @@ export const requireDeviceForTelemetry = deviceResolver({
  * first thing worth knowing when an agent starts returning 401s.
  */
 agentApp.get("/whoami", requireDevice, (c) => {
-  const user = c.get("user");
+  const key = c.get("deviceKey");
   return c.json({
-    user_id: user.id,
-    is_service: user.isService === true,
+    // Every device key belongs to the household's service user (A.21), never a parent.
+    user_id: key.userId,
+    is_service: true,
+    key_id: key.id,
     device_id: c.get("deviceId"),
   });
 });

@@ -4,7 +4,6 @@ import { assertRetentionInvariant, assertSigningConfigured, config } from "./con
 import { startJobs } from "./jobs/index.js";
 import { assertNoRateLimitedDeviceKeys } from "./lib/assert-x2.js";
 import { checkHouseholdsAtBoot } from "./lib/bootstrap.js";
-import { takeTally } from "./lib/device-key-check.js";
 import { log } from "./lib/logger.js";
 import { drainScheduler } from "./lib/scheduler.js";
 
@@ -67,17 +66,6 @@ process.on("unhandledRejection", (reason) => {
 startJobs();
 
 const app = createApp();
-
-// ADR 0016, deploy 1: how often our own device-key check agreed with Better Auth's, once an hour. The second deploy
-// waits for a day of these with no disagreement from either Mac.
-const tallyTimer = setInterval(() => {
-  const { agree, disagree, byKey } = takeTally();
-  log.info(
-    { event: "device_key.tally", agree, disagree, by_key: byKey },
-    "device-key checks compared",
-  );
-}, 60 * 60_000);
-tallyTimer.unref();
 
 const server = serve({ fetch: app.fetch, port: config.apiPort }, (info) => {
   log.info({ event: "server.start", port: info.port }, "api server listening");

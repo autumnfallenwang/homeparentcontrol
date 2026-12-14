@@ -59,7 +59,7 @@ enrolApp.post("/", async (c) => {
     undefined;
 
   /**
-   * ⚠️ `mintDeviceKey` goes through better-auth's own drizzle adapter, which
+   * ⚠️ `mintDeviceKey` writes through `db`, not the transaction's `tx`, so it
    * does NOT enlist in our transaction. So a failure after the mint would
    * leave an API key that no device row references — a credential that works
    * and that nobody can see. Every key minted below is recorded here and

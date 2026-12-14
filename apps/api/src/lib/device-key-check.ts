@@ -1,14 +1,12 @@
 // The Macs' device keys, checked by this app itself (ADR 0016).
 //
-// Better Auth's apiKey plugin made and stored every key there is. This reads them exactly as it stored them, so no
-// Mac needs a new key. Until the second deploy it only runs beside Better Auth's check and counts whether the two
-// agree (`compareWithBetterAuth`); then it becomes the check.
+// Better Auth's apiKey plugin made and stored every key there was. This reads them exactly as it stored them, so no
+// Mac needed a new key. It ran beside Better Auth's check for a day, counting agreement, before it became the check.
 
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { apikeys } from "../db/schema.js";
-import { log } from "./logger.js";
 
 /** Better Auth 1.4.19's `defaultKeyHasher`: SHA-256, base64url without padding (43 characters). */
 export const hashDeviceKey = (key: string) => createHash("sha256").update(key).digest("base64url");
@@ -42,46 +40,4 @@ export async function findDeviceKey(
   if (!row?.enabled) return null;
   if (row.expiresAt && now > row.expiresAt.getTime()) return null;
   return { id: row.id, userId: row.userId, permissions: row.permissions };
-}
-
-interface Tally {
-  agree: number;
-  disagree: number;
-  /** Agreements per key ID, so a day of them shows each Mac, not just the busiest. */
-  byKey: Record<string, number>;
-}
-
-let tally: Tally = { agree: 0, disagree: 0, byKey: {} };
-
-/**
- * ⚠️ Deploy 1 only. Better Auth's answer stays the one that counts; this checks the same key our way and notes
- * whether the answer is the same key (or the same no). A difference is logged at once, with key IDs, never keys.
- */
-export async function compareWithBetterAuth(
-  presented: string | undefined,
-  betterAuthKeyId: string | null,
-): Promise<void> {
-  try {
-    const ours = (await findDeviceKey(presented))?.id ?? null;
-    if (ours === betterAuthKeyId) {
-      tally.agree++;
-      if (ours) tally.byKey[ours] = (tally.byKey[ours] ?? 0) + 1;
-      return;
-    }
-    tally.disagree++;
-    log.warn(
-      { event: "device_key.disagree", better_auth: betterAuthKeyId, ours },
-      "our device-key check disagreed with Better Auth's",
-    );
-  } catch (err) {
-    tally.disagree++;
-    log.warn({ event: "device_key.disagree", err }, "our device-key check failed");
-  }
-}
-
-/** The counts since the last call, then zero. Logged hourly by index.ts. */
-export function takeTally(): Tally {
-  const taken = tally;
-  tally = { agree: 0, disagree: 0, byKey: {} };
-  return taken;
 }
