@@ -34,15 +34,7 @@ const check: MiddlewareHandler<PortalEnv> = async (c, next) => {
   return next();
 };
 
-/** The portal as route tests see it. `locked` lists the cookies the Lock button sent. */
-export function testPortal(): Portal & { locked: Array<string | undefined> } {
-  const locked: Array<string | undefined> = [];
-  return {
-    check,
-    lock: async (cookie) => {
-      locked.push(cookie);
-    },
-    webUrl: "http://portal.test",
-    locked,
-  };
+/** The portal as route tests see it. */
+export function testPortal(): Portal {
+  return { check, webUrl: "http://portal.test" };
 }

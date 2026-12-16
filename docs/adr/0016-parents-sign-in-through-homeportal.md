@@ -1,6 +1,6 @@
 # 0016 — Parents sign in through homeportal; the Macs keep their keys
 
-- **Status:** accepted
+- **Status:** accepted. The password again and Lock were removed by [0017](./0017-a-portal-session-is-enough.md).
 - **Date:** 2026-12-13
 - **Deciders:** Aaron Wang
 
@@ -25,7 +25,7 @@ At the time: one parent, one household, six children, two active Macs.
 
 - `portalAuth` from `@homeportal/client` runs on every `/api/parent/v1/*` route, then `requireRole("parent")`. The
   agent routes, `/enroll` and both health checks don't ask the portal.
-- **The password again after 15 minutes unused** (homeportal's ADR 0013): the check passes
+- **The password again after 15 minutes unused** (homeportal's ADR 0013; removed by [0017](./0017-a-portal-session-is-enough.md)): the check passes
   `confirmAfterIdleMinutes: 15`, and the portal answers `confirm_needed` until it's given on the portal's page. Signing
   in counts. The menu's **Lock** asks for it at once, for handing the tablet back. `CONFIRM_AFTER_IDLE_MINUTES` can
   shorten it for a local test (1–60); anything else means 15, so it can't be switched off.

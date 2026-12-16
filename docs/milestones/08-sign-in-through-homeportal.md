@@ -6,6 +6,8 @@ opened: 2026-12-13
 
 # Milestone 08 — Parents sign in through homeportal
 
+> Later: the password again and Lock were removed on 2026-12-15 ([ADR 0017](../adr/0017-a-portal-session-is-enough.md)).
+
 Parents sign in once, at homeportal, which asks for the password again after 15 minutes unused; the
 Macs keep their keys. Decision: [ADR 0016](../adr/0016-parents-sign-in-through-homeportal.md). The
 portal's side: its ADR 0013 and `@homeportal/client` 0.2.0.

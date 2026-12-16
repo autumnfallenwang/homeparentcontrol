@@ -1,6 +1,5 @@
 import { type PortalEnv, requireRole } from "@homeportal/client";
 import { Hono, type MiddlewareHandler } from "hono";
-import { log } from "../lib/logger.js";
 import type { Portal } from "../portal.js";
 import { type ParentVariables, withHousehold } from "./parent-context.js";
 import {
@@ -64,20 +63,9 @@ const parentStep = (m: MiddlewareHandler<PortalEnv>) =>
 export function createParentApp(portal: Portal) {
   const parentApp = new Hono<{ Variables: ParentVariables }>();
 
-  // ADR 0016 — the portal decides who is a parent, and asks for the password again after 15 minutes unused.
+  // ADR 0016 — the portal decides who is a parent. Its session is enough (ADR 0017).
   parentApp.use("*", parentStep(portal.check));
   parentApp.use("*", parentStep(requireRole("parent")));
-
-  // The Lock button. Before the household, because it needs none.
-  parentApp.post("/lock", async (c) => {
-    try {
-      await portal.lock(c.req.header("cookie"));
-    } catch (err) {
-      log.warn({ event: "portal.unavailable", err }, "the portal couldn't be asked to lock");
-      return c.json({ error: "portal_unavailable" }, 503);
-    }
-    return c.json({ ok: true });
-  });
 
   parentApp.use("*", withHousehold);
 

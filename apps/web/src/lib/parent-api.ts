@@ -92,9 +92,6 @@ export async function getSession(): Promise<
   throw new ParentApiError(response.status, body?.error ?? `Request failed (${response.status})`);
 }
 
-/** The Lock button: the next request asks for the password again. */
-export const lock = () => post<{ ok: true }>("/lock");
-
 // ── Today
 
 export interface TripwireBanner {

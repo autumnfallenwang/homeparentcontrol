@@ -34,8 +34,8 @@ deployed to single-node k3s via Helm, with GitHub Actions building to GHCR and b
 authored **per child** and compiled **per device** into an immutable, content-addressed artefact.
 
 **Parents sign in through homeportal**, the family's one sign-in ([ADR 0016](./adr/0016-parents-sign-in-through-homeportal.md)):
-the API asks the portal on every parent request, needs its `parent` role, and has the portal ask for
-the password again after 15 minutes unused. The Macs never touch the portal: they hold device keys,
+the API asks the portal on every parent request and needs its `parent` role; a portal session is enough
+([ADR 0017](./adr/0017-a-portal-session-is-enough.md)). The Macs never touch the portal: they hold device keys,
 which this app checks itself.
 
 The **contract** is agent-initiated only, over the home LAN, with no inbound port on the child's Mac.

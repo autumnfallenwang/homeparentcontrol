@@ -1,10 +1,5 @@
 /** Centralized env access. Nothing outside this module reads process.env. */
 
-export function idleMinutes(raw: string | undefined): number {
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 && n <= 60 ? n : 15;
-}
-
 export const config = {
   databaseUrl: process.env.DATABASE_URL,
   apiPort: Number(process.env.API_PORT ?? 3001),
@@ -14,13 +9,6 @@ export const config = {
     .map((s) => s.trim())
     .filter(Boolean),
   tz: process.env.TZ ?? "America/New_York",
-
-  /**
-   * ADR 0016 — the portal asks for the password again when homeparentcontrol
-   * hasn't been used for this long. 1 to 60; anything else means 15, so it can
-   * be shortened for a test but never switched off.
-   */
-  confirmAfterIdleMinutes: idleMinutes(process.env.CONFIRM_AFTER_IDLE_MINUTES),
 
   /** Requests per minute per caller on /api/*. See middleware/rate-limit.ts. */
   rateLimitPerMin: Number(process.env.RATE_LIMIT_PER_MIN ?? 600),

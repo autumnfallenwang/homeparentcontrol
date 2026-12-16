@@ -113,14 +113,6 @@ d("who comes in (ADR 0016)", () => {
     expect(await db.select().from(households)).toHaveLength(1);
     expect(await members()).toHaveLength(2);
   });
-
-  it("Lock goes to the portal with the browser's cookie, and needs no household", async () => {
-    const alex = signedIn();
-    const res = await visit(alex.cookie, "/lock", { method: "POST" });
-    expect(res.status).toBe(200);
-    expect(portal.locked.at(-1)).toBe(alex.cookie);
-    expect(await db.select().from(households)).toEqual([]);
-  });
 });
 
 d("the parent from before the portal (ADR 0016, until deploy 2)", () => {

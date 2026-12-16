@@ -62,8 +62,6 @@ const EXEMPT: Record<string, string> = {
   ALLOW_UNSIGNED_POLICY: "must never be set in the chart",
   // Has a safe default and no reason to differ per environment.
   RATE_LIMIT_PER_MIN: "defaulted",
-  // ADR 0016 — 15 minutes, shortened only for a local test. Never in the chart.
-  CONFIRM_AFTER_IDLE_MINUTES: "defaulted",
 };
 
 describe("the chart supplies what the code reads", () => {
