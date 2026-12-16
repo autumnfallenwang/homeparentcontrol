@@ -54,3 +54,7 @@ transitional email link, and `BETTER_AUTH_*`/`COOKIE_DOMAIN` in the chart and th
 - 2026-12-14 01:15 UTC — deploy 1 live (`2846d85`), Synced and Healthy; migration 0006 applied. Ivy's
   Mac mini syncing through the new pod, no `device_key.disagree`. Aaron's Macbook asleep (last sync
   about two hours earlier). Waiting for the parent's first visit (the link by email) and the tally.
+- 2026-12-15: The gate held: 28 hourly `device_key.tally` lines over 30 hours, about 2,000 agreements, no
+  disagreement, both Macs' keys seen. Deploy 2 went live (`9d04baa`, rebased onto `470a25b`). The Mac that was awake
+  kept syncing every minute on this app's own key check, with no refusals or errors; the other was asleep and is
+  checked when it next syncs. The cleanup deploy waits for that.
